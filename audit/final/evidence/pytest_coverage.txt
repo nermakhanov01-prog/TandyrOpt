@@ -1,0 +1,149 @@
+printf "SELECT 'CREATE DATABASE tandyropt_test OWNER tandyropt' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'tandyropt_test')\\\\gexec\n" | docker compose exec -T tandyr-postgres psql -U tandyropt -d postgres
+docker compose exec -T -e DATABASE_SYNC_URL=postgresql+psycopg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt_test tandyr-backend alembic upgrade head
+docker compose exec -T -e ENVIRONMENT=test -e COVERAGE_FILE=/tmp/.coverage -e DATABASE_URL=postgresql+asyncpg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt_test -e DATABASE_SYNC_URL=postgresql+psycopg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt_test tandyr-backend pytest tests -v --cov=app --cov-report=term-missing
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.3.5, pluggy-1.7.0 -- /opt/venv/bin/python
+cachedir: /tmp/.pytest_cache
+rootdir: /app
+configfile: pyproject.toml
+plugins: anyio-4.16.0, cov-6.0.0, asyncio-0.25.3
+asyncio: mode=Mode.AUTO, asyncio_default_fixture_loop_scope=function
+collecting ... collected 45 items
+
+tests/integration/test_stage10_reports_admin.py::test_owner_dashboard_all_10_reports_exports_staff_and_audit PASSED [  2%]
+tests/integration/test_stage12_financial_coverage.py::test_finance_service_complete_branch_coverage PASSED [  4%]
+tests/integration/test_stage12_financial_coverage.py::test_ar_service_complete_branch_coverage PASSED [  6%]
+tests/integration/test_stage12_financial_coverage.py::test_pricing_and_returns_complete_branch_coverage PASSED [  8%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_01_cross_tenant_api_isolation PASSED [ 11%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_02_db_composite_fk_cross_tenant_rejected PASSED [ 13%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_03_direct_sql_ledger_update_and_delete_blocked PASSED [ 15%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_04_stale_price_quote_rejected_409 PASSED [ 17%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_05_invalid_order_state_transition_rejected PASSED [ 20%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_06_post_cutoff_operator_edit_forbidden_403 PASSED [ 22%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_07_over_dispatch_without_inventory_rejected_422 PASSED [ 24%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_08_double_dispatch_rejected_409 PASSED [ 26%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_09_cross_driver_delivery_forbidden_403 PASSED [ 28%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_10_and_11_over_return_422_and_double_approve_409 PASSED [ 31%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_12_double_ledger_reversal_rejected_409 PASSED [ 33%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_13_block_order_credit_limit_rejected_422 PASSED [ 35%]
+tests/integration/test_stage12_negative_scenarios.py::test_neg_14_revoked_link_and_invalid_csrf_rejected PASSED [ 37%]
+tests/integration/test_stage1_api.py::test_health_endpoints PASSED       [ 40%]
+tests/integration/test_stage1_api.py::test_auth_csrf_localization_and_rbac PASSED [ 42%]
+tests/integration/test_stage1_api.py::test_strict_tenant_isolation_api_and_db_composite_fk PASSED [ 44%]
+tests/integration/test_stage2_customers.py::test_customer_multi_location_personal_link_revocation_and_step_up PASSED [ 46%]
+tests/integration/test_stage2_customers.py::test_csv_and_xlsx_import_preview_duplicates_and_commit PASSED [ 48%]
+tests/integration/test_stage2_customers.py::test_customer_tenant_isolation_and_bruteforce_rate_limit PASSED [ 51%]
+tests/integration/test_stage2_customers.py::test_hardening_dual_csrf_corrupt_xlsx_phone_validation_and_logout_csrf PASSED [ 53%]
+tests/integration/test_stage3_pricing_orders.py::test_pricing_precedence_stale_quote_idempotency_repeat_and_edit PASSED [ 55%]
+tests/integration/test_stage4_admin_orders.py::test_admin_orders_manual_confirm_cancel_post_cutoff_missing_shops_and_exports PASSED [ 57%]
+tests/integration/test_stage5_production.py::test_production_plan_aggregation_revisions_batches_shortage_and_pdf PASSED [ 60%]
+tests/integration/test_stage6_dispatch_delivery.py::test_dispatch_stock_guard_double_assign_driver_scope_partial_delivery_and_idempotency PASSED [ 62%]
+tests/integration/test_stage7_returns.py::test_returns_price_lock_over_return_guard_double_approve_and_no_prior_restock PASSED [ 64%]
+tests/integration/test_stage8_financial_ledger.py::test_financial_ledger_immutability_trigger_full_lifecycle_cash_custody_reversal_and_concurrency PASSED [ 66%]
+tests/integration/test_stage9_ar_credit.py::test_fifo_aging_credit_policies_and_reminders PASSED [ 68%]
+tests/unit/test_stage1_core.py::test_piece_and_pack_reject_fractional_quantities PASSED [ 71%]
+tests/unit/test_stage1_core.py::test_kg_supports_configured_decimal_precision PASSED [ 73%]
+tests/unit/test_stage1_core.py::test_product_create_schema_enforces_unit_and_money_rounding PASSED [ 75%]
+tests/unit/test_stage1_core.py::test_production_fail_fast_rejects_insecure_config PASSED [ 77%]
+tests/unit/test_stage1_core.py::test_log_pii_scrubber_masks_secrets_and_order_tokens PASSED [ 80%]
+tests/unit/test_stage1_core.py::test_argon2_jwt_and_csrf_roundtrip PASSED [ 82%]
+tests/unit/test_stage1_core.py::test_external_auth_service_rs256_jwks_verification PASSED [ 84%]
+tests/unit/test_stage3_pricing.py::test_discount_best_single_never_stacks_and_rounds_half_up PASSED [ 86%]
+tests/unit/test_stage3_pricing.py::test_delivery_fee_and_free_threshold PASSED [ 88%]
+tests/unit/test_stage3_pricing.py::test_cutoff_boundary_in_asia_almaty PASSED [ 91%]
+tests/unit/test_stage4_state_machine.py::test_order_state_machine_valid_and_invalid_transitions PASSED [ 93%]
+tests/unit/test_stage4_state_machine.py::test_night_shift_rollover_across_midnight_asia_almaty PASSED [ 95%]
+tests/unit/test_stage9_aging.py::test_aging_bucket_exact_day_boundaries PASSED [ 97%]
+tests/unit/test_stage9_aging.py::test_whatsapp_reminder_url_ru_and_kk PASSED [100%]
+
+---------- coverage: platform linux, python 3.12.16-final-0 ----------
+Name                                      Stmts   Miss  Cover   Missing
+-----------------------------------------------------------------------
+app/__init__.py                               0      0   100%
+app/api/__init__.py                           0      0   100%
+app/api/admin_customers.py                   61      6    90%   43-44, 73, 165-175, 230
+app/api/admin_debts.py                       56      3    95%   64, 87-95
+app/api/admin_dispatch.py                    63      8    87%   54, 73, 92, 113, 151, 153-155
+app/api/admin_finance.py                     74     15    80%   124-128, 175-179, 196-199, 203, 222-229
+app/api/admin_orders.py                      53      4    92%   53, 75-80, 145
+app/api/admin_pricing.py                     48     12    75%   43-44, 77-86, 97-106, 115-116, 148-156, 167-176
+app/api/admin_production.py                  48      8    83%   46-47, 60, 72, 109, 202, 214-221
+app/api/admin_products.py                    44      5    89%   40-43, 72-81, 111
+app/api/admin_reports.py                     79      2    97%   138, 176
+app/api/admin_returns.py                     22      2    91%   31, 75
+app/api/admin_tenant.py                      15      2    87%   22, 32
+app/api/auth.py                              36      2    94%   82-83
+app/api/customer_orders.py                   29      0   100%
+app/api/customer_session.py                  47     14    70%   70-98, 152-155
+app/api/health.py                            17      3    82%   20-21, 23
+app/core/__init__.py                          0      0   100%
+app/core/config.py                           69      0   100%
+app/core/database.py                         34      0   100%
+app/core/deps.py                            118     20    83%   52-53, 64-65, 71-80, 95-96, 122, 133, 164, 171-172, 182, 209
+app/core/errors.py                           37      1    97%   30
+app/core/logging.py                          33      7    79%   43-45, 61, 65-68
+app/core/middleware.py                      101     28    72%   45-54, 60-84, 111, 116-118, 130-131, 135-137, 147
+app/core/models.py                           36      0   100%
+app/core/models_registry.py                  14     14     0%   3-45
+app/core/security.py                        104     19    82%   113, 130, 153-162, 179, 185, 189, 206-214
+app/domains/__init__.py                       0      0   100%
+app/domains/audit/__init__.py                 0      0   100%
+app/domains/audit/models.py                  24      0   100%
+app/domains/audit/service.py                  9      0   100%
+app/domains/auth/__init__.py                  0      0   100%
+app/domains/auth/models.py                   41      0   100%
+app/domains/auth/schemas.py                  16      0   100%
+app/domains/auth/service.py                  44     10    77%   32, 48, 95-112, 132
+app/domains/customers/__init__.py             0      0   100%
+app/domains/customers/import_service.py     161     22    86%   73-74, 79, 95, 97, 104, 120, 151, 168, 172, 177-180, 185-188, 265-266, 269-270
+app/domains/customers/models.py             109      0   100%
+app/domains/customers/schemas.py            208      6    97%   129, 154-158
+app/domains/customers/service.py            188     46    76%   67-72, 93-95, 122-147, 190, 278-287, 292-293, 295, 302, 305-314, 351-352, 397-439
+app/domains/dispatch/__init__.py              0      0   100%
+app/domains/dispatch/models.py              118      0   100%
+app/domains/dispatch/schemas.py             116      0   100%
+app/domains/dispatch/service.py             215     24    89%   52, 79, 107, 206, 268, 282, 304, 440, 457, 472, 497, 503, 515, 526-528, 541, 549, 572-574, 577, 625-626
+app/domains/finance/__init__.py               0      0   100%
+app/domains/finance/ar_service.py           152      3    98%   169, 187, 330
+app/domains/finance/models.py               113      0   100%
+app/domains/finance/schemas.py               97      0   100%
+app/domains/finance/service.py              178      2    99%   290, 314
+app/domains/localization/__init__.py          0      0   100%
+app/domains/localization/catalog.py           5      0   100%
+app/domains/notifications/__init__.py         0      0   100%
+app/domains/notifications/models.py          30      0   100%
+app/domains/orders/__init__.py                0      0   100%
+app/domains/orders/admin_service.py         167     24    86%   48, 110, 112, 114, 116, 118, 120-121, 150, 206, 335, 345, 403, 406, 433-446, 449-450, 452, 454, 456
+app/domains/orders/export_service.py         43      0   100%
+app/domains/orders/models.py                110      0   100%
+app/domains/orders/schemas.py               217      1    99%   17
+app/domains/orders/service.py               186     22    88%   181, 197, 313, 355, 357, 564, 567, 570, 586-600, 603-606, 609-612, 615
+app/domains/orders/state_machine.py          41      0   100%
+app/domains/pricing/__init__.py               0      0   100%
+app/domains/pricing/models.py                75      0   100%
+app/domains/pricing/schemas.py              150      2    99%   70, 121
+app/domains/pricing/service.py              293     15    95%   46, 48, 165, 344, 541, 558, 600, 610, 671, 679, 756, 794, 803, 843, 852
+app/domains/production/__init__.py            0      0   100%
+app/domains/production/models.py            107      0   100%
+app/domains/production/schemas.py            88      0   100%
+app/domains/production/service.py           233     47    80%   50, 56-57, 147, 161-171, 193, 199, 221, 385-398, 412, 426, 441, 443, 451, 534, 538, 563, 579, 581, 627, 629, 685-709, 729-760
+app/domains/products/__init__.py              0      0   100%
+app/domains/products/models.py               55      0   100%
+app/domains/products/schemas.py             132      5    96%   22, 93, 97, 102, 107
+app/domains/products/service.py             121     37    69%   26-30, 53-55, 84-115, 130, 132-133, 241-250, 260, 268, 270, 275, 278-283, 289-291
+app/domains/reports/__init__.py               0      0   100%
+app/domains/reports/service.py              144      6    96%   211, 275, 305-318, 481, 568
+app/domains/returns/__init__.py               0      0   100%
+app/domains/returns/models.py                53      0   100%
+app/domains/returns/schemas.py               40      0   100%
+app/domains/returns/service.py               91      0   100%
+app/domains/tenants/__init__.py               0      0   100%
+app/domains/tenants/models.py                34      0   100%
+app/domains/tenants/schemas.py               31      0   100%
+app/domains/tenants/service.py               35     23    34%   17-26, 52-87
+app/integrations/__init__.py                  0      0   100%
+-----------------------------------------------------------------------
+TOTAL                                      5508    470    91%
+
+
+======================== 45 passed in 73.71s (0:01:13) =========================

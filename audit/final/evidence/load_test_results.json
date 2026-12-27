@@ -1,0 +1,40 @@
+{
+  "concurrent_buyers": 50,
+  "seed_elapsed_seconds": 3.29,
+  "burst_elapsed_seconds": 7.287,
+  "total_buyer_requests": 200,
+  "buyer_throughput_rps": 27.45,
+  "error_count": 0,
+  "error_rate_pct": 0.0,
+  "errors_sample": [],
+  "quote_latency_ms": {
+    "p50": 1573.47,
+    "p95": 2065.38,
+    "p99": 2081.62,
+    "mean": 1596.05
+  },
+  "order_latency_ms": {
+    "p50": 1799.17,
+    "p95": 2522.83,
+    "p99": 2806.09,
+    "mean": 1972.54
+  },
+  "idempotent_replay_latency_ms": {
+    "p50": 657.85,
+    "p95": 1464.3,
+    "p99": 1495.96
+  },
+  "admin_dashboard_and_ar_latency_ms": {
+    "requests": 20,
+    "p50": 1340.45,
+    "p95": 1365.19,
+    "p99": 1365.46
+  },
+  "db_integrity": {
+    "expected_unique_orders": 50,
+    "actual_unique_orders": 50,
+    "duplicate_orders": 0,
+    "ledger_customers_checked": 50,
+    "ledger_balance_mismatches": 0
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "baseUrl": "http://tandyr-frontend:3000",
+  "timestamp": "2026-12-27T21:30:13.534Z",
+  "checks": [
+    {
+      "name": "owner_login_and_dashboard",
+      "status": "PASS",
+      "url": "http://tandyr-frontend:3000/admin/products"
+    },
+    {
+      "name": "admin_route__admin_orders",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_customers",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_production",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_payments",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_debts",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_reports",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_staff",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_route__admin_audit",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "customer_mobile_order_320px",
+      "status": "PASS",
+      "overflow": false,
+      "shop": "Гастроном «Алтын Нан»"
+    },
+    {
+      "name": "customer_tablet_order_768px",
+      "status": "PASS",
+      "overflow": false
+    },
+    {
+      "name": "admin_dashboard_tablet_768px",
+      "status": "PASS",
+      "overflow": false
+    }
+  ],
+  "consoleErrors": [
+    {
+      "url": "http://tandyr-frontend:3000/login",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    }
+  ],
+  "pageErrors": [],
+  "screenshots": [
+    "01_admin_dashboard_1440.png",
+    "02_admin_orders_1440.png",
+    "03_admin_customers_1440.png",
+    "04_admin_production_1440.png",
+    "05_admin_debts_1440.png",
+    "06_admin_reports_1440.png",
+    "07_customer_order_320px.png",
+    "08_customer_order_768px.png"
+  ]
+}

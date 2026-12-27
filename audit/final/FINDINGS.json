@@ -1,0 +1,53 @@
+{
+  "project": "TandyrOpt v1.0",
+  "pilot_tenant": "han-nan",
+  "audit_date": "2026-12-28",
+  "verdict": "PASS_PRODUCTION_PILOT_READY",
+  "summary_counts": {
+    "critical": 0,
+    "high": 0,
+    "medium": 0,
+    "low": 0,
+    "info": 2
+  },
+  "metrics": {
+    "pytest_passed": 45,
+    "pytest_failed": 0,
+    "negative_scenarios_passed": 14,
+    "negative_scenarios_total": 14,
+    "total_backend_coverage_pct": 91,
+    "financial_coverage_pct": {
+      "app/domains/returns/service.py": 100,
+      "app/domains/finance/service.py": 99,
+      "app/domains/finance/ar_service.py": 98,
+      "app/domains/reports/service.py": 96,
+      "app/domains/pricing/service.py": 95
+    },
+    "playwright_e2e_passed": 12,
+    "playwright_e2e_total": 12,
+    "load_test_concurrent_buyers": 50,
+    "load_test_error_rate_pct": 0.0,
+    "load_test_duplicate_orders": 0,
+    "load_test_ledger_mismatches": 0,
+    "alembic_drift_ops": 0,
+    "pg_tables_restored": 45
+  },
+  "findings": [
+    {
+      "id": "INFO-01",
+      "severity": "INFO",
+      "area": "Frontend",
+      "title": "Missing static favicon.ico on /login",
+      "description": "Playwright recorded one 404 console error for /favicon.ico on /login. Zero functional or visual impact.",
+      "recommendation": "Add a static frontend/public/favicon.ico in a minor polish commit."
+    },
+    {
+      "id": "INFO-02",
+      "severity": "INFO",
+      "area": "Performance / Capacity",
+      "title": "Single-worker dev pool queuing under 50-buyer simultaneous burst",
+      "description": "Order submit p95 reached 2.52s under 50 simultaneous buyers against a single-worker 512MB container with SQLAlchemy pool_size=10; 0 errors and 0 duplicate orders occurred.",
+      "recommendation": "Scale Uvicorn workers (2-4) and pool_size/PgBouncer for deployments exceeding 100 simultaneous buyers."
+    }
+  ]
+}
