@@ -18,6 +18,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "errors.TENANT_INACTIVE": "Предприятие неактивно.",
         "errors.USER_INACTIVE": "Учетная запись сотрудника отключена.",
         "errors.MEMBERSHIP_NOT_FOUND": "Сотрудник не привязан к активному предприятию.",
+        "errors.CUSTOMER_NOT_FOUND": "Клиент не найден.",
+        "errors.INVALID_ACCESS_LINK": "Персональная ссылка недействительна или была отозвана.",
+        "errors.INVALID_STEP_UP_PIN": "Неверный PIN-код подтверждения.",
+        "errors.STEP_UP_REQUIRED": "Для просмотра финансовой информации требуется дополнительная проверка PIN-кодом.",
     },
     "kk": {
         "errors.VALIDATION_ERROR": "Енгізілген деректерді тексеру қатесі.",
@@ -36,6 +40,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "errors.TENANT_INACTIVE": "Кәсіпорын белсенді емес.",
         "errors.USER_INACTIVE": "Қызметкер тіркелгісі өшірілген.",
         "errors.MEMBERSHIP_NOT_FOUND": "Қызметкер белсенді кәсіпорынға тіркелмеген.",
+        "errors.CUSTOMER_NOT_FOUND": "Клиент табылмады.",
+        "errors.INVALID_ACCESS_LINK": "Жеке сілтеме жарамсыз немесе кері қайтарылған.",
+        "errors.INVALID_STEP_UP_PIN": "Растау PIN-коды қате.",
+        "errors.STEP_UP_REQUIRED": "Қаржылық ақпаратты көру үшін PIN-кодпен қосымша растау қажет.",
     },
 }
 

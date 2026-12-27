@@ -6,6 +6,10 @@ const backendInternalUrl =
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  experimental: {
+    cpus: 2,
+    workerThreads: false,
+  },
   async rewrites() {
     return [
       {

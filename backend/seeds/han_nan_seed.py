@@ -14,6 +14,16 @@ from sqlalchemy import select
 from app.core.database import close_db, get_session_factory
 from app.core.security import hash_password
 from app.domains.auth.models import Role, TenantMembership, User
+from app.domains.customers.models import (
+    CreditPolicy,
+    Customer,
+    CustomerCreditSettings,
+    CustomerGroup,
+    CustomerLocation,
+    PaymentType,
+    ReturnCreditPolicy,
+)
+from app.domains.customers.schemas import normalize_phone
 from app.domains.products.models import Product, ProductCategory, ProductUnit, ReserveType
 from app.domains.tenants.models import Tenant, TenantSettings
 
@@ -270,9 +280,133 @@ async def run_seed() -> None:
                     )
                 )
 
+        # Seed HAN-NAN pilot customer groups & wholesale shops (idempotent)
+        groups_by_code: dict[str, CustomerGroup] = {}
+        for code, name_ru, name_kk in [
+            ("retail-mini", "Магазины у дома", "Үй жанындағы дүкендер"),
+            ("supermarket", "Супермаркеты и сети", "Супермаркеттер мен желілер"),
+            ("horeca", "Кафе и столовые (HoReCa)", "Кафелер мен асханалар"),
+        ]:
+            grp = (
+                await db.execute(
+                    select(CustomerGroup).where(
+                        CustomerGroup.tenant_id == tenant.id,
+                        CustomerGroup.code == code,
+                    )
+                )
+            ).scalar_one_or_none()
+            if grp is None:
+                grp = CustomerGroup(
+                    tenant_id=tenant.id, code=code, name_ru=name_ru, name_kk=name_kk
+                )
+                db.add(grp)
+                await db.flush()
+            groups_by_code[code] = grp
+
+        demo_customers = [
+            {
+                "shop_name": "Магазин «Береке»",
+                "legal_name": "ИП Сериков Б.К.",
+                "contact_person": "Бауыржан Сериков",
+                "phone": "+77012223344",
+                "group": "retail-mini",
+                "payment_type": PaymentType.MIXED,
+                "term_days": 7,
+                "credit_limit": Decimal("150000.00"),
+                "policy": CreditPolicy.WARN_ONLY,
+                "pin": "1234",
+                "locations": [
+                    ("Точка №1 (Абая)", "г. Алматы, пр. Абая 44", "Алмалинский", True),
+                    ("Точка №2 (Орбита)", "г. Алматы, мкр. Орбита-2, д. 18", "Бостандыкский", False),
+                ],
+            },
+            {
+                "shop_name": "Минимаркет «Дастархан»",
+                "legal_name": "ТОО Дастархан Фуд",
+                "contact_person": "Гульнара Омарова",
+                "phone": "+77025556677",
+                "group": "supermarket",
+                "payment_type": PaymentType.INVOICE,
+                "term_days": 14,
+                "credit_limit": Decimal("400000.00"),
+                "policy": CreditPolicy.REQUIRE_MANAGER_APPROVAL,
+                "pin": "5678",
+                "locations": [
+                    ("Центральный", "г. Алматы, ул. Тимирязева 82", "Бостандыкский", True),
+                ],
+            },
+            {
+                "shop_name": "Гастроном «Алтын Нан»",
+                "legal_name": None,
+                "contact_person": "Асхат Нурпеисов",
+                "phone": "+77078889900",
+                "group": "retail-mini",
+                "payment_type": PaymentType.CASH,
+                "term_days": 0,
+                "credit_limit": Decimal("0.00"),
+                "policy": CreditPolicy.BLOCK_ORDER,
+                "pin": None,
+                "locations": [
+                    ("Основная точка", "г. Алматы, ул. Саина 15", "Ауэзовский", True),
+                ],
+            },
+        ]
+
+        for c in demo_customers:
+            norm_phone = normalize_phone(c["phone"])
+            existing_cust = (
+                await db.execute(
+                    select(Customer).where(
+                        Customer.tenant_id == tenant.id,
+                        Customer.phone_normalized == norm_phone,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_cust is None:
+                cust = Customer(
+                    tenant_id=tenant.id,
+                    customer_group_id=groups_by_code[c["group"]].id,
+                    shop_name=c["shop_name"],
+                    legal_name=c["legal_name"],
+                    contact_person=c["contact_person"],
+                    phone=c["phone"],
+                    phone_normalized=norm_phone,
+                    whatsapp=c["phone"],
+                    payment_type=c["payment_type"].value,
+                    allowed_payment_methods=["CASH", "BANK_TRANSFER", "QR"],
+                    payment_term_days=c["term_days"],
+                    preferred_delivery_time="06:30–08:00",
+                    step_up_pin_hash=hash_password(c["pin"]) if c["pin"] else None,
+                )
+                db.add(cust)
+                await db.flush()
+                for label, address, district, is_primary in c["locations"]:
+                    db.add(
+                        CustomerLocation(
+                            tenant_id=tenant.id,
+                            customer_id=cust.id,
+                            label=label,
+                            address=address,
+                            district=district,
+                            preferred_delivery_time="06:30–08:00",
+                            is_primary=is_primary,
+                        )
+                    )
+                db.add(
+                    CustomerCreditSettings(
+                        tenant_id=tenant.id,
+                        customer_id=cust.id,
+                        credit_limit=c["credit_limit"],
+                        payment_term_days=c["term_days"],
+                        credit_policy=c["policy"].value,
+                        returns_allowed=True,
+                        return_credit_policy=ReturnCreditPolicy.APPROVAL_REQUIRED.value,
+                    )
+                )
+
         await db.commit()
     await close_db()
-    print("Seeded HAN-NAN pilot tenant, 6 staff roles, 6 categories, and 6 wholesale products.")
+    print("Seeded HAN-NAN pilot tenant, 6 staff roles, 6 categories, 6 products, 3 groups, and 3 wholesale customers.")
 
 
 if __name__ == "__main__":

@@ -17,14 +17,13 @@ RUN mkdir -p app seeds && touch app/__init__.py seeds/__init__.py \
     && /opt/venv/bin/pip install --upgrade pip \
     && /opt/venv/bin/pip install ".[dev]"
 
-COPY app ./app
-COPY seeds ./seeds
-RUN /opt/venv/bin/pip install --no-deps --no-build-isolation .
+RUN /opt/venv/bin/pip uninstall -y tandyropt-backend
 
 FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PYTHONPATH="/app" \
     PATH="/opt/venv/bin:$PATH"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

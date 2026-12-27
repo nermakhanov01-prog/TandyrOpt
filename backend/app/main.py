@@ -7,7 +7,14 @@ import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import admin_products, admin_tenant, auth, health
+from app.api import (
+    admin_customers,
+    admin_products,
+    admin_tenant,
+    auth,
+    customer_session,
+    health,
+)
 from app.core.config import get_settings
 from app.core.database import close_db
 from app.core.errors import register_exception_handlers
@@ -63,7 +70,9 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(admin_products.router)
+    app.include_router(admin_customers.router)
     app.include_router(admin_tenant.router)
+    app.include_router(customer_session.router)
 
     return app
 

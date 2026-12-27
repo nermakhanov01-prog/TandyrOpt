@@ -75,6 +75,45 @@ def decode_local_staff_jwt(token: str, settings: Settings | None = None) -> dict
     )
 
 
+def create_customer_jwt(
+    *,
+    customer_id: str,
+    tenant_id: str,
+    token_id: str,
+    step_up_until: int | None = None,
+    settings: Settings | None = None,
+) -> str:
+    cfg = settings or get_settings()
+    now = datetime.now(UTC)
+    payload: dict[str, Any] = {
+        "sub": customer_id,
+        "cid": customer_id,
+        "tid": tenant_id,
+        "tok": token_id,
+        "role": "CUSTOMER",
+        "type": "customer_session",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(hours=cfg.customer_session_expire_hours)).timestamp()),
+        "jti": secrets.token_hex(16),
+    }
+    if step_up_until is not None:
+        payload["step_up_until"] = step_up_until
+    return jwt.encode(payload, cfg.secret_key, algorithm="HS256")
+
+
+def decode_customer_jwt(token: str, settings: Settings | None = None) -> dict[str, Any]:
+    cfg = settings or get_settings()
+    payload = jwt.decode(
+        token,
+        cfg.secret_key,
+        algorithms=["HS256"],
+        options={"require": ["sub", "cid", "tid", "tok", "type", "exp"]},
+    )
+    if payload.get("type") != "customer_session":
+        raise jwt.InvalidTokenError("Not a customer session token.")
+    return payload
+
+
 def create_csrf_token(session_subject: str, settings: Settings | None = None) -> str:
     cfg = settings or get_settings()
     nonce = secrets.token_urlsafe(16)

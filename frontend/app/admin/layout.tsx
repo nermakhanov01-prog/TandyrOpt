@@ -31,7 +31,7 @@ import type { AuthenticatedUser } from "@/types/api";
 const NAV_ITEMS = [
   { key: "dashboard", href: "/admin", icon: Home, ready: true },
   { key: "orders", href: "/admin/orders", icon: ClipboardList, ready: false },
-  { key: "customers", href: "/admin/customers", icon: Users, ready: false },
+  { key: "customers", href: "/admin/customers", icon: Users, ready: true },
   { key: "products", href: "/admin/products", icon: Package, ready: true },
   { key: "pricing", href: "/admin/pricing", icon: Tag, ready: false },
   { key: "production", href: "/admin/production", icon: Factory, ready: false },
