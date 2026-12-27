@@ -31,6 +31,7 @@ from app.domains.production.models import (
     ProductionShift,
 )
 from app.domains.products.models import Product, ProductCategory
+from app.domains.returns.models import ReturnItem, ReturnRecord
 from app.domains.tenants.models import Tenant, TenantSettings
 
 __all__ = [
@@ -63,6 +64,8 @@ __all__ = [
     "ProductionPlanItem",
     "ProductionPlanOrderLink",
     "ProductionShift",
+    "ReturnItem",
+    "ReturnRecord",
     "Route",
     "RouteStop",
     "Tenant",

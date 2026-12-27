@@ -38,7 +38,7 @@ const NAV_ITEMS = [
   { key: "dispatches", href: "/admin/dispatches", icon: Truck, ready: true },
   { key: "routes", href: "/admin/routes", icon: MapPin, ready: true },
   { key: "drivers", href: "/admin/drivers", icon: Users, ready: true },
-  { key: "returns", href: "/admin/returns", icon: RotateCcw, ready: false },
+  { key: "returns", href: "/admin/returns", icon: RotateCcw, ready: true },
   { key: "payments", href: "/admin/payments", icon: CreditCard, ready: false },
   { key: "debts", href: "/admin/debts", icon: Wallet, ready: false },
   { key: "reports", href: "/admin/reports", icon: BarChart3, ready: false },
