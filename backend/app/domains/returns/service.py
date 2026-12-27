@@ -237,6 +237,20 @@ async def approve_return(
     rec.approved_by_user_id = actor_user_id
     rec.approved_at = datetime.now(UTC)
 
+    # Post immutable RETURN_CREDIT to financial_ledger in the same transaction
+    from app.domains.finance.service import post_return_credit
+
+    await post_return_credit(
+        db,
+        tenant_id=tenant_id,
+        customer_id=rec.customer_id,
+        order_id=rec.order_id,
+        delivery_id=rec.delivery_id,
+        return_id=rec.id,
+        credit_amount=rec.total_credit_amount,
+        actor_user_id=actor_user_id,
+    )
+
     # STRICT INVARIANT: PRIOR_DELIVERY returns NEVER create positive sellable inventory movements!
     await record_audit_event(
         db,

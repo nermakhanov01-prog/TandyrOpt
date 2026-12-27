@@ -20,6 +20,13 @@ from app.domains.dispatch.models import (
     RouteStop,
     Vehicle,
 )
+from app.domains.finance.models import (
+    CashCollection,
+    CashHandover,
+    FinancialLedgerEntry,
+    Payment,
+    PaymentAllocation,
+)
 from app.domains.orders.models import Order, OrderItem, OrderRevision, OrderStatusHistory
 from app.domains.pricing.models import CustomerPrice, OrderQuote, PriceList, PriceListItem
 from app.domains.production.models import (
@@ -37,6 +44,8 @@ from app.domains.tenants.models import Tenant, TenantSettings
 __all__ = [
     "AuditLog",
     "BackgroundJob",
+    "CashCollection",
+    "CashHandover",
     "Customer",
     "CustomerAccessToken",
     "CustomerCreditSettings",
@@ -48,6 +57,7 @@ __all__ = [
     "Dispatch",
     "DispatchItem",
     "Driver",
+    "FinancialLedgerEntry",
     "IdempotencyKey",
     "InventoryMovement",
     "Order",
@@ -55,6 +65,8 @@ __all__ = [
     "OrderQuote",
     "OrderRevision",
     "OrderStatusHistory",
+    "Payment",
+    "PaymentAllocation",
     "PriceList",
     "PriceListItem",
     "Product",

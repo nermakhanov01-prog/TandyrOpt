@@ -601,6 +601,20 @@ async def confirm_delivery(
         item_row.delivery_id = delivery.id
         db.add(item_row)
 
+    # Post immutable DELIVERY_CHARGE to financial_ledger in the same transaction
+    from app.domains.finance.service import post_delivery_charge
+
+    await post_delivery_charge(
+        db,
+        tenant_id=tenant_id,
+        customer_id=order.customer_id,
+        order_id=order.id,
+        delivery_id=delivery.id,
+        delivered_total=delivered_total,
+        delivery_date=order.delivery_date,
+        actor_user_id=actor_user_id,
+    )
+
     # Transition order status
     prev_status = order.status
     if payload.status == DeliveryStatus.DELIVERED_FULL.value:
