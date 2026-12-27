@@ -27,6 +27,7 @@ from app.domains.finance.models import (
     Payment,
     PaymentAllocation,
 )
+from app.domains.notifications.models import Notification
 from app.domains.orders.models import Order, OrderItem, OrderRevision, OrderStatusHistory
 from app.domains.pricing.models import CustomerPrice, OrderQuote, PriceList, PriceListItem
 from app.domains.production.models import (
@@ -60,6 +61,7 @@ __all__ = [
     "FinancialLedgerEntry",
     "IdempotencyKey",
     "InventoryMovement",
+    "Notification",
     "Order",
     "OrderItem",
     "OrderQuote",

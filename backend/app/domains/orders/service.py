@@ -380,6 +380,29 @@ async def create_customer_order(
                 },
             )
 
+    # 4.5 Credit Control check (Stage 9)
+    from app.domains.finance.ar_service import evaluate_credit_control
+
+    credit_check = await evaluate_credit_control(
+        db,
+        tenant_id=tenant_id,
+        customer_id=customer_id,
+        order_total=total_amount,
+    )
+    if not credit_check.allowed:
+        raise AppError(
+            "CREDIT_LIMIT_EXCEEDED",
+            status_code=422,
+            detail="; ".join(credit_check.violations),
+            extra={
+                "policy": credit_check.policy,
+                "current_balance": str(credit_check.current_balance),
+                "projected_balance": str(credit_check.projected_balance),
+                "credit_limit": str(credit_check.credit_limit),
+                "violations": credit_check.violations,
+            },
+        )
+
     # 5. Transactional creation of order + immutable item snapshots + history + revision
     production_date = payload.delivery_date - timedelta(days=1)
     order = Order(
@@ -404,6 +427,7 @@ async def create_customer_order(
         total_amount=total_amount,
         currency=ctx.currency,
         revision_number=1,
+        requires_credit_approval=credit_check.requires_approval,
         source=(
             payload.source.value
             if payload.source in (OrderSource.CUSTOMER_LINK, OrderSource.REPEAT_ORDER)

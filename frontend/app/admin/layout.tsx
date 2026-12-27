@@ -40,7 +40,7 @@ const NAV_ITEMS = [
   { key: "drivers", href: "/admin/drivers", icon: Users, ready: true },
   { key: "returns", href: "/admin/returns", icon: RotateCcw, ready: true },
   { key: "payments", href: "/admin/payments", icon: CreditCard, ready: true },
-  { key: "debts", href: "/admin/debts", icon: Wallet, ready: false },
+  { key: "debts", href: "/admin/debts", icon: Wallet, ready: true },
   { key: "reports", href: "/admin/reports", icon: BarChart3, ready: false },
   { key: "staff", href: "/admin/staff", icon: Shield, ready: false },
   { key: "settings", href: "/admin/settings", icon: Settings, ready: false },
