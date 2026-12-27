@@ -16,6 +16,7 @@ from app.api import (
     admin_pricing,
     admin_production,
     admin_products,
+    admin_reports,
     admin_returns,
     admin_tenant,
     auth,
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_returns.router)
     app.include_router(admin_finance.router)
     app.include_router(admin_debts.router)
+    app.include_router(admin_reports.router)
     app.include_router(admin_tenant.router)
     app.include_router(customer_session.router)
     app.include_router(customer_orders.router)
