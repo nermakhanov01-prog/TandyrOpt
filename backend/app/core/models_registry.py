@@ -12,6 +12,14 @@ from app.domains.customers.models import (
 )
 from app.domains.orders.models import Order, OrderItem, OrderRevision, OrderStatusHistory
 from app.domains.pricing.models import CustomerPrice, OrderQuote, PriceList, PriceListItem
+from app.domains.production.models import (
+    InventoryMovement,
+    ProductionBatch,
+    ProductionPlan,
+    ProductionPlanItem,
+    ProductionPlanOrderLink,
+    ProductionShift,
+)
 from app.domains.products.models import Product, ProductCategory
 from app.domains.tenants.models import Tenant, TenantSettings
 
@@ -25,6 +33,7 @@ __all__ = [
     "CustomerLocation",
     "CustomerPrice",
     "IdempotencyKey",
+    "InventoryMovement",
     "Order",
     "OrderItem",
     "OrderQuote",
@@ -34,6 +43,11 @@ __all__ = [
     "PriceListItem",
     "Product",
     "ProductCategory",
+    "ProductionBatch",
+    "ProductionPlan",
+    "ProductionPlanItem",
+    "ProductionPlanOrderLink",
+    "ProductionShift",
     "Tenant",
     "TenantMembership",
     "TenantSettings",
