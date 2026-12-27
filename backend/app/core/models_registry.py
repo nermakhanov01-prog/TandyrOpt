@@ -10,6 +10,16 @@ from app.domains.customers.models import (
     CustomerGroup,
     CustomerLocation,
 )
+from app.domains.dispatch.models import (
+    Delivery,
+    DeliveryItem,
+    Dispatch,
+    DispatchItem,
+    Driver,
+    Route,
+    RouteStop,
+    Vehicle,
+)
 from app.domains.orders.models import Order, OrderItem, OrderRevision, OrderStatusHistory
 from app.domains.pricing.models import CustomerPrice, OrderQuote, PriceList, PriceListItem
 from app.domains.production.models import (
@@ -32,6 +42,11 @@ __all__ = [
     "CustomerGroup",
     "CustomerLocation",
     "CustomerPrice",
+    "Delivery",
+    "DeliveryItem",
+    "Dispatch",
+    "DispatchItem",
+    "Driver",
     "IdempotencyKey",
     "InventoryMovement",
     "Order",
@@ -48,8 +63,11 @@ __all__ = [
     "ProductionPlanItem",
     "ProductionPlanOrderLink",
     "ProductionShift",
+    "Route",
+    "RouteStop",
     "Tenant",
     "TenantMembership",
     "TenantSettings",
     "User",
+    "Vehicle",
 ]
