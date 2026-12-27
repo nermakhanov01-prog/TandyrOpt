@@ -24,6 +24,7 @@ from app.domains.customers.models import (
     ReturnCreditPolicy,
 )
 from app.domains.customers.schemas import normalize_phone
+from app.domains.pricing.models import CustomerPrice, DiscountPriority, PriceList, PriceListItem
 from app.domains.products.models import Product, ProductCategory, ProductUnit, ReserveType
 from app.domains.tenants.models import Tenant, TenantSettings
 
@@ -404,9 +405,139 @@ async def run_seed() -> None:
                     )
                 )
 
+        await db.flush()
+
+        # ── Stage 3: Pilot Price Lists & Individual Customer Prices ────────
+        products_by_sku = {
+            p.sku: p
+            for p in (
+                await db.execute(select(Product).where(Product.tenant_id == tenant.id))
+            ).scalars().all()
+        }
+
+        price_list_specs = [
+            {
+                "code": "wholesale-std",
+                "name": "Оптовый стандарт (HAN-NAN)",
+                "delivery_fee": Decimal("1500.00"),
+                "free_delivery_threshold": Decimal("15000.00"),
+                "volume_discount_tiers": [
+                    {"min_total": "30000.00", "percent": "3.00"},
+                    {"min_total": "60000.00", "percent": "5.00"},
+                ],
+                "fixed_discount_amount": Decimal("0.00"),
+                "discount_priority": DiscountPriority.BEST_SINGLE.value,
+                "items": {
+                    "HN-TND-001": Decimal("170.00"),
+                    "HN-SMS-001": Decimal("300.00"),
+                },
+                "groups": ["retail-mini", "horeca"],
+            },
+            {
+                "code": "vip-chain",
+                "name": "Сети и супермаркеты (VIP)",
+                "delivery_fee": Decimal("0.00"),
+                "free_delivery_threshold": Decimal("0.00"),
+                "volume_discount_tiers": [
+                    {"min_total": "50000.00", "percent": "5.00"},
+                    {"min_total": "100000.00", "percent": "8.00"},
+                ],
+                "fixed_discount_amount": Decimal("1500.00"),
+                "discount_priority": DiscountPriority.BEST_SINGLE.value,
+                "items": {
+                    "HN-TND-001": Decimal("165.00"),
+                    "HN-TND-002": Decimal("240.00"),
+                    "HN-SMS-001": Decimal("290.00"),
+                    "HN-PST-001": Decimal("410.00"),
+                },
+                "groups": ["supermarket"],
+            },
+        ]
+
+        for spec in price_list_specs:
+            pl = (
+                await db.execute(
+                    select(PriceList).where(
+                        PriceList.tenant_id == tenant.id, PriceList.code == spec["code"]
+                    )
+                )
+            ).scalar_one_or_none()
+            if pl is None:
+                pl = PriceList(
+                    tenant_id=tenant.id,
+                    code=spec["code"],
+                    name=spec["name"],
+                    version=1,
+                    volume_discount_tiers=spec["volume_discount_tiers"],
+                    fixed_discount_amount=spec["fixed_discount_amount"],
+                    discount_priority=spec["discount_priority"],
+                    delivery_fee=spec["delivery_fee"],
+                    free_delivery_threshold=spec["free_delivery_threshold"],
+                    is_active=True,
+                )
+                db.add(pl)
+                await db.flush()
+            for sku, uprice in spec["items"].items():
+                prod = products_by_sku.get(sku)
+                if prod is None:
+                    continue
+                pli = (
+                    await db.execute(
+                        select(PriceListItem).where(
+                            PriceListItem.tenant_id == tenant.id,
+                            PriceListItem.price_list_id == pl.id,
+                            PriceListItem.product_id == prod.id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if pli is None:
+                    db.add(
+                        PriceListItem(
+                            tenant_id=tenant.id,
+                            price_list_id=pl.id,
+                            product_id=prod.id,
+                            unit_price=uprice,
+                        )
+                    )
+            for grp_code in spec["groups"]:
+                grp = groups_by_code.get(grp_code)
+                if grp is not None and grp.default_price_list_id is None:
+                    grp.default_price_list_id = pl.id
+
+        # Individual customer price override for first pilot shop ("Береке") on HN-TND-001
+        bereke = (
+            await db.execute(
+                select(Customer).where(
+                    Customer.tenant_id == tenant.id,
+                    Customer.phone_normalized == normalize_phone("+77012223344"),
+                )
+            )
+        ).scalar_one_or_none()
+        lep_classic = products_by_sku.get("HN-TND-001")
+        if bereke is not None and lep_classic is not None:
+            existing_cp = (
+                await db.execute(
+                    select(CustomerPrice).where(
+                        CustomerPrice.tenant_id == tenant.id,
+                        CustomerPrice.customer_id == bereke.id,
+                        CustomerPrice.product_id == lep_classic.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing_cp is None:
+                db.add(
+                    CustomerPrice(
+                        tenant_id=tenant.id,
+                        customer_id=bereke.id,
+                        product_id=lep_classic.id,
+                        unit_price=Decimal("160.00"),
+                        version=1,
+                    )
+                )
+
         await db.commit()
     await close_db()
-    print("Seeded HAN-NAN pilot tenant, 6 staff roles, 6 categories, 6 products, 3 groups, and 3 wholesale customers.")
+    print("Seeded HAN-NAN pilot tenant, 6 staff roles, 6 categories, 6 products, 3 groups, 3 customers, and 2 price lists.")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ from app.domains.customers.models import (
     CustomerGroup,
     CustomerLocation,
 )
+from app.domains.orders.models import Order, OrderItem, OrderRevision, OrderStatusHistory
+from app.domains.pricing.models import CustomerPrice, OrderQuote, PriceList, PriceListItem
 from app.domains.products.models import Product, ProductCategory
 from app.domains.tenants.models import Tenant, TenantSettings
 
@@ -21,7 +23,15 @@ __all__ = [
     "CustomerCreditSettings",
     "CustomerGroup",
     "CustomerLocation",
+    "CustomerPrice",
     "IdempotencyKey",
+    "Order",
+    "OrderItem",
+    "OrderQuote",
+    "OrderRevision",
+    "OrderStatusHistory",
+    "PriceList",
+    "PriceListItem",
     "Product",
     "ProductCategory",
     "Tenant",

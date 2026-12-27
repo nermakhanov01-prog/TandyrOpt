@@ -157,3 +157,189 @@ export interface ImportPreviewResponse {
   error_rows: number;
   rows: ImportRowPreview[];
 }
+
+export type DiscountPriority = "VOLUME_ONLY" | "FIXED_ONLY" | "BEST_SINGLE";
+export type PriceSource = "CUSTOMER_PRICE" | "GROUP_PRICE_LIST" | "BASE_PRICE";
+
+export interface VolumeDiscountTier {
+  min_total: string;
+  percent: string;
+}
+
+export interface PriceListItem {
+  id: string;
+  price_list_id: string;
+  product_id: string;
+  unit_price: string;
+  updated_at: string;
+}
+
+export interface PriceList {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  version: number;
+  valid_from: string | null;
+  valid_to: string | null;
+  volume_discount_tiers: VolumeDiscountTier[];
+  fixed_discount_amount: string;
+  discount_priority: DiscountPriority;
+  delivery_fee: string;
+  free_delivery_threshold: string | null;
+  is_active: boolean;
+  items: PriceListItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomerPrice {
+  id: string;
+  tenant_id: string;
+  customer_id: string;
+  product_id: string;
+  unit_price: string;
+  valid_from: string | null;
+  valid_to: string | null;
+  version: number;
+  updated_at: string;
+}
+
+export interface CustomerCatalogCategory {
+  id: string;
+  slug: string;
+  name_ru: string;
+  name_kk: string;
+  sort_order: number;
+}
+
+export interface CustomerCatalogProduct {
+  id: string;
+  category_id: string;
+  sku: string;
+  name_ru: string;
+  name_kk: string;
+  description_ru: string | null;
+  description_kk: string | null;
+  image_url: string | null;
+  unit: ProductUnit;
+  qty_precision: number;
+  base_price: string;
+  unit_price: string;
+  price_source: PriceSource;
+  min_order_qty: string;
+  qty_step: string;
+  sort_order: number;
+}
+
+export interface CustomerCatalogResponse {
+  pricing_version: string;
+  currency: string;
+  timezone: string;
+  order_cutoff_time: string;
+  earliest_delivery_date: string;
+  available_delivery_dates: string[];
+  delivery_fee: string;
+  free_delivery_threshold: string | null;
+  volume_discount_tiers: VolumeDiscountTier[];
+  categories: CustomerCatalogCategory[];
+  products: CustomerCatalogProduct[];
+}
+
+export interface QuoteLine {
+  product_id: string;
+  sku: string;
+  name_ru: string;
+  name_kk: string;
+  unit: ProductUnit;
+  qty: string;
+  unit_price: string;
+  base_price: string;
+  line_total: string;
+  price_source: PriceSource;
+}
+
+export interface QuoteResponse {
+  id: string;
+  customer_id: string;
+  pricing_version: string;
+  items: QuoteLine[];
+  subtotal_amount: string;
+  discount_amount: string;
+  discount_rule_applied: string;
+  delivery_fee: string;
+  free_delivery_threshold: string | null;
+  amount_to_free_delivery: string | null;
+  total_amount: string;
+  currency: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface OrderItem {
+  id: string;
+  product_id: string;
+  product_sku_snapshot: string;
+  product_name_ru_snapshot: string;
+  product_name_kk_snapshot: string;
+  unit_snapshot: ProductUnit;
+  ordered_qty: string;
+  unit_price: string;
+  discount_amount: string;
+  line_total: string;
+  price_source: PriceSource;
+}
+
+export interface CustomerOrder {
+  id: string;
+  tenant_id: string;
+  order_number: string;
+  customer_id: string;
+  customer_location_id: string;
+  status: string;
+  payment_status: string;
+  payment_method: string;
+  order_business_date: string;
+  production_date: string;
+  delivery_date: string;
+  preferred_delivery_time: string | null;
+  comment: string | null;
+  pricing_version: string;
+  quote_id: string | null;
+  subtotal_amount: string;
+  discount_amount: string;
+  delivery_fee: string;
+  total_amount: string;
+  currency: string;
+  revision_number: number;
+  source: string;
+  can_customer_edit: boolean;
+  items: OrderItem[];
+  submitted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PreviousOrderItemPreview {
+  product_id: string;
+  sku: string;
+  name_ru: string;
+  name_kk: string;
+  qty: string;
+  previous_unit_price: string;
+  current_unit_price: string | null;
+  is_available: boolean;
+  price_changed: boolean;
+}
+
+export interface PreviousOrderResponse {
+  found: boolean;
+  order_id: string | null;
+  order_number: string | null;
+  delivery_date: string | null;
+  customer_location_id: string | null;
+  payment_method: string | null;
+  items: PreviousOrderItemPreview[];
+  unavailable_count: number;
+  price_changed_count: number;
+}

@@ -33,7 +33,7 @@ const NAV_ITEMS = [
   { key: "orders", href: "/admin/orders", icon: ClipboardList, ready: false },
   { key: "customers", href: "/admin/customers", icon: Users, ready: true },
   { key: "products", href: "/admin/products", icon: Package, ready: true },
-  { key: "pricing", href: "/admin/pricing", icon: Tag, ready: false },
+  { key: "pricing", href: "/admin/pricing", icon: Tag, ready: true },
   { key: "production", href: "/admin/production", icon: Factory, ready: false },
   { key: "dispatches", href: "/admin/dispatches", icon: Truck, ready: false },
   { key: "routes", href: "/admin/routes", icon: MapPin, ready: false },

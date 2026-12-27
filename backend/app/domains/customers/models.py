@@ -50,6 +50,12 @@ class CustomerGroup(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_customer_groups_tenant_id"),
         UniqueConstraint("tenant_id", "code", name="uq_customer_groups_tenant_code"),
+        ForeignKeyConstraint(
+            ["tenant_id", "default_price_list_id"],
+            ["price_lists.tenant_id", "price_lists.id"],
+            name="fk_customer_groups_tenant_price_list",
+            ondelete="SET NULL",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -78,6 +84,12 @@ class Customer(Base):
             ["tenant_id", "customer_group_id"],
             ["customer_groups.tenant_id", "customer_groups.id"],
             name="fk_customers_tenant_group",
+            ondelete="SET NULL",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "price_list_id"],
+            ["price_lists.tenant_id", "price_lists.id"],
+            name="fk_customers_tenant_price_list",
             ondelete="SET NULL",
         ),
         CheckConstraint(
