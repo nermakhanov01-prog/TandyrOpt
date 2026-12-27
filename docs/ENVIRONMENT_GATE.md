@@ -2,8 +2,8 @@
 
 **Date:** 2026-12-27 (UTC+5 / `Asia/Almaty`)  
 **Target Directory Requested:** `/Users/a/Desktop/Projects/TandyrOpt`  
-**Recommended Directory (per Spec §3):** `~/Developer/Projects/TandyrOpt`  
-**Gate Verdict:** **CONDITIONAL HOLD FOR RESOURCE-HEAVY BUILDS** (see Critical & High findings below before running Docker builds / `node_modules` / local `.venv`).
+**Active Working Directory (Relocated per Gate Approval):** `/Users/a/Developer/Projects/TandyrOpt` (outside iCloud Drive)  
+**Gate Verdict:** **PASSED (RESOLVED)** — Relocated outside iCloud Drive to `/Users/a/Developer/Projects/TandyrOpt`; frontend & Playwright toolchain approved to run strictly inside Docker (`node:22-alpine`); non-conflicting ports `3020` / `8020` / `5435` assigned; `postgres:16.6-alpine` reused to preserve disk headroom.
 
 ---
 

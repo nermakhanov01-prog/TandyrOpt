@@ -1,0 +1,81 @@
+services:
+  tandyr-postgres:
+    image: postgres:16.6-alpine
+    container_name: tandyr-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tandyropt}
+      POSTGRES_USER: ${POSTGRES_USER:-tandyropt}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_dev_only}
+    ports:
+      - "127.0.0.1:${TANDYR_DB_PORT:-5435}:5432"
+    volumes:
+      - tandyr_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tandyropt} -d ${POSTGRES_DB:-tandyropt}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 512m
+    networks:
+      - tandyr_net
+
+  tandyr-backend:
+    build:
+      context: ./backend
+      dockerfile: ../docker/backend.Dockerfile
+    container_name: tandyr-backend
+    restart: unless-stopped
+    depends_on:
+      tandyr-postgres:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt}
+      DATABASE_SYNC_URL: ${DATABASE_SYNC_URL:-postgresql+psycopg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt}
+      SECRET_KEY: ${SECRET_KEY:-change_me_local_dev_secret_key_must_be_replaced_in_production_64chars}
+      TOKEN_PEPPER: ${TOKEN_PEPPER:-change_me_local_dev_token_pepper_must_be_replaced_in_production_64}
+      CSRF_SECRET: ${CSRF_SECRET:-change_me_local_dev_csrf_secret_must_be_replaced_in_production_64}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      AUTH_MODE: ${AUTH_MODE:-hybrid}
+      AUTH_SERVICE_BASE_URL: ${AUTH_SERVICE_BASE_URL:-http://host.docker.internal:8001}
+      AUTH_SERVICE_JWKS_URL: ${AUTH_SERVICE_JWKS_URL:-http://host.docker.internal:8001/.well-known/jwks.json}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3020}
+    ports:
+      - "${TANDYR_BACKEND_PORT:-8020}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 4
+    mem_limit: 512m
+    networks:
+      - tandyr_net
+
+  tandyr-frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../docker/frontend.Dockerfile
+    container_name: tandyr-frontend
+    restart: unless-stopped
+    depends_on:
+      tandyr-backend:
+        condition: service_healthy
+    environment:
+      BACKEND_INTERNAL_URL: http://tandyr-backend:8000
+      NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-TandyrOpt}
+    ports:
+      - "${TANDYR_FRONTEND_PORT:-3020}:3000"
+    mem_limit: 512m
+    networks:
+      - tandyr_net
+
+volumes:
+  tandyr_pgdata:
+
+networks:
+  tandyr_net:
+    driver: bridge

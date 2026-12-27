@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-cream: #faf5ee;
+  --surface: #fdfbf7;
+  --ink-brown: #3b2618;
+  --accent-amber: #d97706;
+}
+
+html,
+body {
+  background-color: var(--bg-cream);
+  color: var(--ink-brown);
+  min-height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
