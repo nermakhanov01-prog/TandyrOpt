@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
     admin_customers,
+    admin_orders,
     admin_pricing,
     admin_products,
     admin_tenant,
@@ -74,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_products.router)
     app.include_router(admin_customers.router)
     app.include_router(admin_pricing.router)
+    app.include_router(admin_orders.router)
     app.include_router(admin_tenant.router)
     app.include_router(customer_session.router)
     app.include_router(customer_orders.router)

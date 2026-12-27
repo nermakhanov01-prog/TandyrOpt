@@ -34,6 +34,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "errors.PAYMENT_METHOD_NOT_ALLOWED": "Выбранный способ оплаты недоступен для данного клиента.",
         "errors.LOCATION_NOT_FOUND": "Торговая точка доставки не найдена.",
         "errors.IDEMPOTENCY_CONFLICT": "Конфликт идемпотентности: ключ уже использован с другими данными.",
+        "errors.INVALID_ORDER_TRANSITION": "Недопустимый переход статуса заказа.",
+        "errors.REASON_REQUIRED": "Необходимо указать причину операции (минимум 3 символа).",
+        "errors.POST_CUTOFF_EDIT_FORBIDDEN": "Редактирование заказа после cutoff разрешено только администратору или владельцу.",
     },
     "kk": {
         "errors.VALIDATION_ERROR": "Енгізілген деректерді тексеру қатесі.",
@@ -68,6 +71,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "errors.PAYMENT_METHOD_NOT_ALLOWED": "Таңдалған төлем әдісі бұл клиентке қолжетімсіз.",
         "errors.LOCATION_NOT_FOUND": "Жеткізу нүктесі табылмады.",
         "errors.IDEMPOTENCY_CONFLICT": "Идемпотенттілік қайшылығы: кілт басқа деректермен қолданылған.",
+        "errors.INVALID_ORDER_TRANSITION": "Тапсырыс мәртебесін бұлай өзгертуге болмайды.",
+        "errors.REASON_REQUIRED": "Әрекет себебін көрсету міндетті (кемінде 3 таңба).",
+        "errors.POST_CUTOFF_EDIT_FORBIDDEN": "Cutoff уақытынан кейін тапсырысты тек әкімші немесе иесі өңдей алады.",
     },
 }
 

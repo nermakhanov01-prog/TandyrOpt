@@ -193,3 +193,80 @@ class PreviousOrderResponse(BaseModel):
     items: list[PreviousOrderItemPreview] = Field(default_factory=list)
     unavailable_count: int = 0
     price_changed_count: int = 0
+
+
+class AdminOrderCreate(BaseModel):
+    customer_id: uuid.UUID
+    customer_location_id: uuid.UUID
+    delivery_date: date
+    payment_method: str = Field(min_length=2, max_length=32)
+    preferred_delivery_time: str | None = Field(default=None, max_length=64)
+    comment: str | None = Field(default=None, max_length=1000)
+    auto_confirm: bool = True
+    items: list[OrderItemInput] = Field(min_length=1, max_length=200)
+
+
+class AdminOrderUpdate(BaseModel):
+    customer_location_id: uuid.UUID | None = None
+    delivery_date: date | None = None
+    payment_method: str | None = Field(default=None, min_length=2, max_length=32)
+    preferred_delivery_time: str | None = Field(default=None, max_length=64)
+    comment: str | None = Field(default=None, max_length=1000)
+    reason: str | None = Field(default=None, max_length=500)
+    items: list[OrderItemInput] | None = Field(default=None, min_length=1, max_length=200)
+
+
+class OrderTransitionRequest(BaseModel):
+    to_status: OrderStatus
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class OrderStatusHistoryResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    from_status: str | None
+    to_status: str
+    changed_by_user_id: uuid.UUID | None
+    actor_type: str
+    reason: str | None
+    created_at: datetime
+
+
+class OrderRevisionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    revision_number: int
+    is_post_cutoff: bool
+    changed_by_user_id: uuid.UUID | None
+    reason: str | None
+    diff_payload: dict
+    created_at: datetime
+
+
+class AdminOrderResponse(OrderResponse):
+    shop_name: str = ""
+    contact_person: str = ""
+    phone: str = ""
+    location_label: str | None = None
+    location_address: str | None = None
+    is_post_cutoff_modified: bool = False
+    requires_credit_approval: bool = False
+    cancellation_reason: str | None = None
+    confirmed_at: datetime | None = None
+
+
+class AdminOrderDetailResponse(AdminOrderResponse):
+    status_history: list[OrderStatusHistoryResponse] = Field(default_factory=list)
+    revisions: list[OrderRevisionResponse] = Field(default_factory=list)
+
+
+class MissingShopResponse(BaseModel):
+    customer_id: uuid.UUID
+    shop_name: str
+    contact_person: str
+    phone: str
+    whatsapp: str | None
+    last_order_date: date | None
+    delivery_date: date
