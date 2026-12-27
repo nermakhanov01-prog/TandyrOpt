@@ -95,9 +95,16 @@ class ProductCreate(BaseModel):
                 raise ValueError("PIECE and PACK units require integer min_order_qty.")
             if self.qty_step != self.qty_step.to_integral_value():
                 raise ValueError("PIECE and PACK units require integer qty_step.")
+            if (
+                self.default_reserve_type == ReserveType.FIXED
+                and self.default_reserve_value != self.default_reserve_value.to_integral_value()
+            ):
+                raise ValueError("PIECE and PACK units require integer FIXED reserve value.")
         else:
             validate_quantity_for_unit(self.min_order_qty, self.unit, self.qty_precision)
             validate_quantity_for_unit(self.qty_step, self.unit, self.qty_precision)
+        if self.default_reserve_type == ReserveType.PERCENT and self.default_reserve_value > Decimal("100"):
+            raise ValueError("PERCENT reserve value cannot exceed 100.")
         return self
 
 

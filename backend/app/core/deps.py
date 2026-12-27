@@ -97,7 +97,7 @@ async def get_current_staff_principal(
 
         if auth_source == "cookie" and request.method in MUTATING_METHODS:
             csrf_header = request.headers.get("x-csrf-token", "")
-            csrf_cookie = request.cookies.get(settings.csrf_cookie_name, "")
+            csrf_cookie = request.cookies.get(settings.staff_csrf_cookie_name, "")
             if (
                 not csrf_header
                 or csrf_header != csrf_cookie
@@ -173,7 +173,7 @@ async def get_current_customer_principal(
 
     if request.method in MUTATING_METHODS:
         csrf_header = request.headers.get("x-csrf-token", "")
-        csrf_cookie = request.cookies.get(settings.csrf_cookie_name, "")
+        csrf_cookie = request.cookies.get(settings.customer_csrf_cookie_name, "")
         if (
             not csrf_header
             or csrf_header != csrf_cookie

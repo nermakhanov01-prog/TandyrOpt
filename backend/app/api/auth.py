@@ -42,7 +42,7 @@ async def login(
         path="/",
     )
     response.set_cookie(
-        key=settings.csrf_cookie_name,
+        key=settings.staff_csrf_cookie_name,
         value=csrf_token,
         httponly=False,
         secure=settings.cookie_secure,
@@ -54,10 +54,13 @@ async def login(
 
 
 @router.post("/logout")
-async def logout(response: Response) -> dict[str, str]:
+async def logout(
+    response: Response,
+    _principal: RequestPrincipal = Depends(get_current_staff_principal),
+) -> dict[str, str]:
     settings = get_settings()
     response.delete_cookie(settings.staff_cookie_name, path="/")
-    response.delete_cookie(settings.csrf_cookie_name, path="/")
+    response.delete_cookie(settings.staff_csrf_cookie_name, path="/")
     return {"status": "logged_out"}
 
 
@@ -72,13 +75,13 @@ async def me(
     profile = await get_staff_profile(
         db, user_id=principal.actor_id, tenant_id=principal.tenant_id
     )
-    existing_csrf = request.cookies.get(settings.csrf_cookie_name, "")
+    existing_csrf = request.cookies.get(settings.staff_csrf_cookie_name, "")
     if existing_csrf and verify_csrf_token(existing_csrf, str(principal.actor_id), settings):
         csrf_token = existing_csrf
     else:
         csrf_token = create_csrf_token(str(principal.actor_id), settings)
         response.set_cookie(
-            key=settings.csrf_cookie_name,
+            key=settings.staff_csrf_cookie_name,
             value=csrf_token,
             httponly=False,
             secure=settings.cookie_secure,

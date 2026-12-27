@@ -41,7 +41,8 @@ class Settings(BaseSettings):
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     staff_cookie_name: str = "tandyr_staff_session"
     customer_cookie_name: str = "tandyr_cust_session"
-    csrf_cookie_name: str = "tandyr_csrf"
+    staff_csrf_cookie_name: str = "tandyr_staff_csrf"
+    customer_csrf_cookie_name: str = "tandyr_cust_csrf"
 
     # External Auth Service (RS256 JWKS)
     auth_mode: Literal["local", "external", "hybrid"] = "hybrid"
@@ -65,6 +66,7 @@ class Settings(BaseSettings):
     max_json_body_bytes: int = Field(default=1_048_576, ge=1024)
     max_upload_body_bytes: int = Field(default=10_485_760, ge=1024)
     rate_limit_customer_token_per_min: int = Field(default=10, ge=1)
+    rate_limit_step_up_per_5min: int = Field(default=5, ge=1)
     rate_limit_auth_login_per_min: int = Field(default=15, ge=1)
 
     @property

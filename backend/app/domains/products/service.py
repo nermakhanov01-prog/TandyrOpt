@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.domains.audit.service import record_audit_event
-from app.domains.products.models import Product, ProductCategory, ProductUnit
+from app.domains.products.models import Product, ProductCategory, ProductUnit, ReserveType
 from app.domains.products.schemas import (
     ProductCategoryCreate,
     ProductCategoryUpdate,
@@ -253,11 +253,21 @@ async def update_product(
     effective_precision = updates.get("qty_precision", product.qty_precision)
     effective_min = updates.get("min_order_qty", product.min_order_qty)
     effective_step = updates.get("qty_step", product.qty_step)
+    effective_reserve_type = ReserveType(updates.get("default_reserve_type", product.default_reserve_type))
+    effective_reserve_value = updates.get("default_reserve_value", product.default_reserve_value)
 
     if effective_unit in (ProductUnit.PIECE, ProductUnit.PACK) and effective_precision != 0:
         raise AppError("INVALID_QUANTITY_UNIT", status_code=422)
     validate_quantity_for_unit(effective_min, effective_unit, effective_precision)
     validate_quantity_for_unit(effective_step, effective_unit, effective_precision)
+    if (
+        effective_unit in (ProductUnit.PIECE, ProductUnit.PACK)
+        and effective_reserve_type == ReserveType.FIXED
+        and effective_reserve_value != effective_reserve_value.to_integral_value()
+    ):
+        raise AppError("INVALID_QUANTITY_UNIT", status_code=422)
+    if effective_reserve_type == ReserveType.PERCENT and effective_reserve_value > 100:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Percent reserve cannot exceed 100.")
 
     before_state = {k: str(getattr(product, k)) for k in updates}
     for key, value in updates.items():

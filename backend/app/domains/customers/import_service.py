@@ -3,9 +3,11 @@ from __future__ import annotations
 import csv
 import io
 import uuid
+import zipfile
 from decimal import Decimal, InvalidOperation
 
 import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +29,8 @@ from app.domains.customers.schemas import (
     normalize_phone,
 )
 from app.domains.products.schemas import quantize_money
+
+MAX_IMPORT_ROWS = 2000
 
 COLUMN_ALIASES = {
     "shop_name": {"shop_name", "название магазина", "магазин", "shop", "дүкен атауы"},
@@ -54,7 +58,14 @@ def _map_headers(raw_headers: list[str]) -> dict[str, int]:
 def _parse_raw_table(filename: str, content: bytes) -> tuple[list[str], list[list[str]]]:
     lower_name = filename.lower()
     if lower_name.endswith(".xlsx"):
-        wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+        except (zipfile.BadZipFile, InvalidFileException, KeyError, ValueError) as exc:
+            raise AppError(
+                "VALIDATION_ERROR",
+                status_code=422,
+                detail="Corrupt or unreadable .xlsx file.",
+            ) from exc
         ws = wb.active
         rows_iter = ws.iter_rows(values_only=True)
         try:
@@ -62,7 +73,16 @@ def _parse_raw_table(filename: str, content: bytes) -> tuple[list[str], list[lis
         except StopIteration:
             return [], []
         headers = [str(c or "").strip() for c in header_row]
-        data_rows = [[str(c or "").strip() for c in r] for r in rows_iter]
+        data_rows: list[list[str]] = []
+        for idx, r in enumerate(rows_iter):
+            if idx >= MAX_IMPORT_ROWS:
+                raise AppError(
+                    "VALIDATION_ERROR",
+                    status_code=422,
+                    detail=f"Import exceeds maximum of {MAX_IMPORT_ROWS} rows.",
+                )
+            data_rows.append([str(c or "").strip() for c in r])
+        wb.close()
         return headers, data_rows
 
     if lower_name.endswith(".csv"):
@@ -73,6 +93,12 @@ def _parse_raw_table(filename: str, content: bytes) -> tuple[list[str], list[lis
         all_rows = list(reader)
         if not all_rows:
             return [], []
+        if len(all_rows) - 1 > MAX_IMPORT_ROWS:
+            raise AppError(
+                "VALIDATION_ERROR",
+                status_code=422,
+                detail=f"Import exceeds maximum of {MAX_IMPORT_ROWS} rows.",
+            )
         return all_rows[0], all_rows[1:]
 
     raise AppError("VALIDATION_ERROR", status_code=422, detail="Only .csv and .xlsx files are supported.")

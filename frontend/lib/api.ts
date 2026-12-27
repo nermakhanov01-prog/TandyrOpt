@@ -31,7 +31,10 @@ export async function apiFetch<T>(
     headers.set("Accept-Language", options.locale);
   }
   if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-    const csrf = readCookie("tandyr_csrf");
+    const csrfCookieName = path.startsWith("/v1/customer")
+      ? "tandyr_cust_csrf"
+      : "tandyr_staff_csrf";
+    const csrf = readCookie(csrfCookieName);
     if (csrf && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", csrf);
     }

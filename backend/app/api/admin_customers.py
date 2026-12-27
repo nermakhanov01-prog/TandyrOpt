@@ -5,8 +5,10 @@ import uuid
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.deps import RequestPrincipal, require_roles
+from app.core.errors import AppError
 from app.domains.auth.models import Role
 from app.domains.customers import import_service
 from app.domains.customers import service as customer_service
@@ -222,7 +224,10 @@ async def preview_import(
     principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> ImportPreviewResponse:
-    content = await file.read()
+    max_bytes = get_settings().max_upload_body_bytes
+    content = await file.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise AppError("PAYLOAD_TOO_LARGE", status_code=413, detail="Uploaded file exceeds size limit.")
     return await import_service.preview_customer_import(
         db,
         tenant_id=principal.tenant_id,

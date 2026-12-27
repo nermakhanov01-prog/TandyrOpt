@@ -148,6 +148,15 @@ class CustomerUpdate(BaseModel):
     step_up_pin: str | None = Field(default=None, pattern=r"^\d{4,6}$")
     credit_settings: CustomerCreditSettingsInput | None = None
 
+    @field_validator("phone")
+    @classmethod
+    def validate_optional_phone(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if len(normalize_phone(v)) < 10:
+            raise ValueError("Phone number must contain at least 10 digits.")
+        return v.strip()
+
 
 class CustomerAccessTokenSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)

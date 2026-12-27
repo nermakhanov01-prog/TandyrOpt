@@ -298,3 +298,84 @@ async def test_customer_tenant_isolation_and_bruteforce_rate_limit(api_client: A
             got_429 = True
             break
     assert got_429 is True
+
+
+@pytest.mark.asyncio
+async def test_hardening_dual_csrf_corrupt_xlsx_phone_validation_and_logout_csrf(
+    api_client: AsyncClient,
+) -> None:
+    ctx = await _setup_tenant("harden")
+    staff_csrf = await _login(api_client, ctx)
+
+    # Create customer & issue personal link
+    c = (
+        await api_client.post(
+            "/v1/admin/customers",
+            headers={"X-CSRF-Token": staff_csrf},
+            json={
+                "shop_name": "Магазин Проверка",
+                "contact_person": "Марат",
+                "phone": "+77017778899",
+                "payment_term_days": 5,
+                "locations": [{"label": "Т1", "address": "ул. Абая 5"}],
+            },
+        )
+    ).json()
+    cid = c["id"]
+
+    # Invalid phone update rejected (422)
+    bad_phone = await api_client.patch(
+        f"/v1/admin/customers/{cid}",
+        headers={"X-CSRF-Token": staff_csrf},
+        json={"phone": "123"},
+    )
+    assert bad_phone.status_code == 422
+
+    # payment_term_days stays synced with credit_settings
+    upd = await api_client.patch(
+        f"/v1/admin/customers/{cid}",
+        headers={"X-CSRF-Token": staff_csrf},
+        json={"payment_term_days": 14},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["payment_term_days"] == 14
+    assert upd.json()["credit_settings"]["payment_term_days"] == 14
+
+    # Corrupt .xlsx upload returns clean 422 (never 500)
+    corrupt = await api_client.post(
+        "/v1/admin/customers/import/preview",
+        headers={"X-CSRF-Token": staff_csrf},
+        files={
+            "file": (
+                "broken.xlsx",
+                b"this-is-not-a-valid-zip-or-xlsx-file",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert corrupt.status_code == 422
+
+    # Dual session in SAME browser (staff + customer) MUST NOT collide on CSRF cookies!
+    link = (
+        await api_client.post(
+            f"/v1/admin/customers/{cid}/access-link",
+            headers={"X-CSRF-Token": staff_csrf},
+            json={},
+        )
+    ).json()
+    exch = await api_client.post("/v1/customer/session", json={"token": link["raw_token"]})
+    assert exch.status_code == 200
+    # Staff CSRF mutation still succeeds even after customer session cookie was set in same client!
+    still_ok = await api_client.patch(
+        f"/v1/admin/customers/{cid}",
+        headers={"X-CSRF-Token": staff_csrf},
+        json={"comment": "Dual cookie test passed"},
+    )
+    assert still_ok.status_code == 200
+
+    # Logout without CSRF token fails with 403
+    no_csrf_logout = await api_client.post("/v1/auth/logout")
+    assert no_csrf_logout.status_code == 403
+    ok_logout = await api_client.post("/v1/auth/logout", headers={"X-CSRF-Token": staff_csrf})
+    assert ok_logout.status_code == 200
+

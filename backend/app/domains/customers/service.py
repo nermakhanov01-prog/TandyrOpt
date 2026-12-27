@@ -189,6 +189,9 @@ async def create_customer(
         if grp is None:
             raise AppError("NOT_FOUND", status_code=404, detail="Customer group not found.")
 
+    cs = payload.credit_settings
+    effective_term_days = cs.payment_term_days if cs.payment_term_days != 0 else payload.payment_term_days
+
     customer = Customer(
         tenant_id=tenant_id,
         customer_group_id=payload.customer_group_id,
@@ -200,7 +203,7 @@ async def create_customer(
         whatsapp=payload.whatsapp.strip() if payload.whatsapp else payload.phone.strip(),
         payment_type=payload.payment_type.value,
         allowed_payment_methods=payload.allowed_payment_methods,
-        payment_term_days=payload.payment_term_days,
+        payment_term_days=effective_term_days,
         default_route_id=payload.default_route_id,
         preferred_delivery_time=payload.preferred_delivery_time,
         cooperation_start_date=payload.cooperation_start_date,
@@ -227,13 +230,12 @@ async def create_customer(
             )
         )
 
-    cs = payload.credit_settings
     db.add(
         CustomerCreditSettings(
             tenant_id=tenant_id,
             customer_id=customer.id,
             credit_limit=quantize_money(cs.credit_limit),
-            payment_term_days=cs.payment_term_days or payload.payment_term_days,
+            payment_term_days=effective_term_days,
             credit_policy=cs.credit_policy.value,
             returns_allowed=cs.returns_allowed,
             return_credit_policy=cs.return_credit_policy.value,
@@ -302,6 +304,7 @@ async def update_customer(
     if credit_input is not None and customer.credit_settings is not None:
         customer.credit_settings.credit_limit = quantize_money(credit_input["credit_limit"])
         customer.credit_settings.payment_term_days = credit_input["payment_term_days"]
+        customer.payment_term_days = credit_input["payment_term_days"]
         customer.credit_settings.credit_policy = (
             credit_input["credit_policy"].value
             if hasattr(credit_input["credit_policy"], "value")
@@ -313,6 +316,8 @@ async def update_customer(
             if hasattr(credit_input["return_credit_policy"], "value")
             else credit_input["return_credit_policy"]
         )
+    elif "payment_term_days" in updates and customer.credit_settings is not None:
+        customer.credit_settings.payment_term_days = customer.payment_term_days
 
     await record_audit_event(
         db,
@@ -402,6 +407,18 @@ async def update_customer_location(
         raise AppError("NOT_FOUND", status_code=404)
 
     updates = payload.model_dump(exclude_unset=True)
+    if updates.get("is_primary") is True:
+        siblings = (
+            await db.execute(
+                select(CustomerLocation).where(
+                    CustomerLocation.tenant_id == tenant_id,
+                    CustomerLocation.customer_id == customer_id,
+                    CustomerLocation.id != location_id,
+                )
+            )
+        ).scalars().all()
+        for sibling in siblings:
+            sibling.is_primary = False
     for key, value in updates.items():
         setattr(loc, key, value.strip() if isinstance(value, str) else value)
 

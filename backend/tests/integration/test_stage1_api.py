@@ -10,13 +10,12 @@ import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import close_db, get_session_factory
 from app.core.security import hash_password
 from app.domains.audit.models import AuditLog
 from app.domains.auth.models import Role, TenantMembership, User
-from app.domains.products.models import Product, ProductCategory
+from app.domains.products.models import Product
 from app.domains.tenants.models import Tenant, TenantSettings
 from app.main import create_app
 

@@ -49,7 +49,7 @@ async def create_customer_session(
         path="/",
     )
     response.set_cookie(
-        key=settings.csrf_cookie_name,
+        key=settings.customer_csrf_cookie_name,
         value=csrf_token,
         httponly=False,
         secure=settings.cookie_secure,
@@ -75,13 +75,13 @@ async def customer_me(
         await db.execute(select(Tenant).where(Tenant.id == principal.tenant_id))
     ).scalar_one()
 
-    existing_csrf = request.cookies.get(settings.csrf_cookie_name, "")
+    existing_csrf = request.cookies.get(settings.customer_csrf_cookie_name, "")
     if existing_csrf and verify_csrf_token(existing_csrf, str(customer.id), settings):
         csrf_token = existing_csrf
     else:
         csrf_token = create_csrf_token(str(customer.id), settings)
         response.set_cookie(
-            key=settings.csrf_cookie_name,
+            key=settings.customer_csrf_cookie_name,
             value=csrf_token,
             httponly=False,
             secure=settings.cookie_secure,
@@ -145,8 +145,11 @@ async def customer_financial_access_check(
 
 
 @router.post("/logout")
-async def customer_logout(response: Response) -> dict[str, str]:
+async def customer_logout(
+    response: Response,
+    _principal: CustomerPrincipal = Depends(get_current_customer_principal),
+) -> dict[str, str]:
     settings = get_settings()
     response.delete_cookie(settings.customer_cookie_name, path="/")
-    response.delete_cookie(settings.csrf_cookie_name, path="/")
+    response.delete_cookie(settings.customer_csrf_cookie_name, path="/")
     return {"status": "logged_out"}
