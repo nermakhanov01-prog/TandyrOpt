@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +11,10 @@ from app.core.errors import AppError
 from app.domains.audit.service import record_audit_event
 from app.domains.auth.models import Role
 from app.domains.customers.models import Customer, CustomerLocation
+from app.domains.dispatch.models import Route
+from app.domains.finance.service import lock_customer
 from app.domains.orders.models import (
     Order,
-    OrderItem,
     OrderPaymentStatus,
     OrderRevision,
     OrderSource,
@@ -30,9 +31,17 @@ from app.domains.orders.schemas import (
     OrderStatusHistoryResponse,
     OrderTransitionRequest,
 )
-from app.domains.orders.service import _generate_order_number
+from app.domains.orders.service import (
+    _build_item,
+    _generate_order_number,
+    apply_credit,
+    check_order_credit,
+    replace_order_items,
+)
 from app.domains.orders.state_machine import (
+    CREDIT_APPROVER_ROLES,
     EDITABLE_BY_ADMIN_STATUSES,
+    WORKFLOW_ONLY_STATUSES,
     compute_night_shift_dates,
     validate_transition,
 )
@@ -144,6 +153,7 @@ async def get_admin_order_detail(
             select(Order)
             .options(selectinload(Order.items))
             .where(Order.tenant_id == tenant_id, Order.id == order_id)
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if order is None:
@@ -175,6 +185,30 @@ async def get_admin_order_detail(
     )
 
 
+async def _lock_order(db: AsyncSession, tenant_id: uuid.UUID, order_id: uuid.UUID) -> Order:
+    customer_id = (
+        await db.execute(select(Order.customer_id).where(Order.tenant_id == tenant_id, Order.id == order_id))
+    ).scalar_one_or_none()
+    if customer_id is None:
+        raise AppError("ORDER_NOT_FOUND", status_code=404)
+    await lock_customer(db, tenant_id=tenant_id, customer_id=customer_id)
+    return (
+        await db.execute(
+            select(Order)
+            .options(selectinload(Order.items))
+            .where(Order.tenant_id == tenant_id, Order.id == order_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+def _check_payment_method(ctx, method: str) -> None:
+    allowed = set(ctx.customer.allowed_payment_methods or [])
+    if method not in allowed:
+        raise AppError("PAYMENT_METHOD_NOT_ALLOWED", status_code=422, extra={"allowed_payment_methods": sorted(allowed)})
+
+
 async def create_admin_manual_order(
     db: AsyncSession,
     *,
@@ -192,6 +226,8 @@ async def create_admin_manual_order(
     ctx = await resolve_customer_pricing_context(
         db, tenant_id=tenant_id, customer_id=payload.customer_id, at_time=now
     )
+    await lock_customer(db, tenant_id=tenant_id, customer_id=payload.customer_id)
+    _check_payment_method(ctx, payload.payment_method)
     loc = (
         await db.execute(
             select(CustomerLocation).where(
@@ -210,7 +246,12 @@ async def create_admin_manual_order(
         evaluate_quote_lines(ctx, [(i.product_id, i.qty) for i in payload.items])
     )
 
-    initial_status = OrderStatus.CONFIRMED.value if payload.auto_confirm else OrderStatus.SUBMITTED.value
+    credit_check = await check_order_credit(
+        db, tenant_id=tenant_id, customer_id=payload.customer_id, total=total_amount
+    )
+    credit_ok = credit_check.requires_approval and payload.credit_approved and actor_role in CREDIT_APPROVER_ROLES
+    confirm_now = payload.auto_confirm and (not credit_check.requires_approval or credit_ok)
+    initial_status = OrderStatus.CONFIRMED.value if confirm_now else OrderStatus.SUBMITTED.value
     order = Order(
         tenant_id=tenant_id,
         order_number=_generate_order_number(shift_dates.order_business_date),
@@ -236,33 +277,18 @@ async def create_admin_manual_order(
         source=OrderSource.ADMIN_MANUAL.value,
         created_by_user_id=actor_user_id,
         submitted_at=now,
-        confirmed_at=now if payload.auto_confirm else None,
+        confirmed_at=now if confirm_now else None,
+        delivery_fee_rule_snapshot=ctx.delivery_fee_rule,
+        free_delivery_threshold_snapshot=ctx.free_delivery_threshold,
+        credit_approved_by_user_id=actor_user_id if credit_ok else None,
     )
+    apply_credit(order, credit_check)
     db.add(order)
     await db.flush()
 
     snapshot_items = []
     for line in lines:
-        prod = ctx.prices_by_product[line.product_id].product
-        db.add(
-            OrderItem(
-                tenant_id=tenant_id,
-                order_id=order.id,
-                product_id=line.product_id,
-                product_sku_snapshot=line.sku,
-                product_name_ru_snapshot=line.name_ru,
-                product_name_kk_snapshot=line.name_kk,
-                unit_snapshot=line.unit.value,
-                ordered_qty=line.qty,
-                unit_price=line.unit_price,
-                discount_amount=quantize_money(
-                    max(line.base_price - line.unit_price, quantize_money(line.unit_price - line.unit_price))
-                ),
-                line_total=line.line_total,
-                price_source=line.price_source.value,
-                cost_price_snapshot=quantize_money(prod.cost_price) if prod.cost_price is not None else None,
-            )
-        )
+        db.add(_build_item(tenant_id, order.id, ctx, line))
         snapshot_items.append(line.model_dump(mode="json"))
 
     db.add(
@@ -326,23 +352,33 @@ async def transition_admin_order(
     request_id: str | None = None,
 ) -> AdminOrderDetailResponse:
     now = datetime.now(UTC)
-    order = (
-        await db.execute(
-            select(Order).where(Order.tenant_id == tenant_id, Order.id == order_id)
-        )
-    ).scalar_one_or_none()
-    if order is None:
-        raise AppError("ORDER_NOT_FOUND", status_code=404)
+    order = await _lock_order(db, tenant_id, order_id)
 
+    credit_pending = order.requires_credit_approval and order.credit_approved_by_user_id is None
+    role_for_check = actor_role
+    if actor_role == Role.ACCOUNTANT and credit_pending and payload.to_status == OrderStatus.CONFIRMED:
+        role_for_check = Role.ADMIN
     src, dst = validate_transition(
-        order.status, payload.to_status, actor_role=actor_role, reason=payload.reason
+        order.status, payload.to_status, actor_role=role_for_check, reason=payload.reason
     )
+    if dst in WORKFLOW_ONLY_STATUSES or (src == OrderStatus.DISPATCHED):
+        raise AppError(
+            "USE_DISPATCH_WORKFLOW",
+            status_code=409,
+            detail="Dispatch and delivery statuses change only through the dispatch workflow",
+        )
+    if dst == OrderStatus.CONFIRMED:
+        if credit_pending and actor_role not in CREDIT_APPROVER_ROLES:
+            raise AppError("CREDIT_APPROVAL_REQUIRED", status_code=403, detail=order.credit_warning)
+        await check_order_credit(
+            db, tenant_id=tenant_id, customer_id=order.customer_id, total=order.total_amount,
+            exclude_order_id=order.id,
+        )
+        order.confirmed_at = now
+        if credit_pending:
+            order.credit_approved_by_user_id = actor_user_id
     order.status = dst.value
     order.updated_at = now
-    if dst == OrderStatus.CONFIRMED:
-        order.confirmed_at = now
-        if order.requires_credit_approval:
-            order.credit_approved_by_user_id = actor_user_id
     if dst == OrderStatus.CANCELLED:
         order.cancellation_reason = payload.reason.strip() if payload.reason else None
 
@@ -392,15 +428,7 @@ async def edit_admin_order(
         await db.execute(select(TenantSettings).where(TenantSettings.tenant_id == tenant_id))
     ).scalar_one_or_none()
 
-    order = (
-        await db.execute(
-            select(Order)
-            .options(selectinload(Order.items))
-            .where(Order.tenant_id == tenant_id, Order.id == order_id)
-        )
-    ).scalar_one_or_none()
-    if order is None:
-        raise AppError("ORDER_NOT_FOUND", status_code=404)
+    order = await _lock_order(db, tenant_id, order_id)
 
     if order.status not in EDITABLE_BY_ADMIN_STATUSES:
         raise AppError("ORDER_NOT_EDITABLE", status_code=409)
@@ -445,56 +473,51 @@ async def edit_admin_order(
         order.customer_location_id = loc.id
         order.route_id = loc.route_id or ctx.customer.default_route_id
 
-    if payload.delivery_date is not None:
+    if payload.route_id is not None:
+        route = (
+            await db.execute(select(Route.id).where(Route.tenant_id == tenant_id, Route.id == payload.route_id))
+        ).scalar_one_or_none()
+        if route is None:
+            raise AppError("NOT_FOUND", status_code=404, detail="Route not found")
+        order.route_id = route
+    if payload.delivery_date is not None and payload.delivery_date != order.delivery_date:
+        if order.status == OrderStatus.IN_PRODUCTION.value:
+            raise AppError("ORDER_NOT_EDITABLE", status_code=409, detail="Cannot move an order in production")
+        new_shift = compute_night_shift_dates(settings, delivery_date=payload.delivery_date, now_utc=now)
+        if new_shift.is_post_cutoff_now and not is_post_cutoff:
+            allow_op = bool(settings.allow_operator_post_cutoff_edit) if settings else False
+            if actor_role == Role.OPERATOR and not allow_op:
+                raise AppError("POST_CUTOFF_EDIT_FORBIDDEN", status_code=403)
+            if not payload.reason or len(payload.reason.strip()) < 3:
+                raise AppError("REASON_REQUIRED", status_code=422)
+            is_post_cutoff = True
         order.delivery_date = payload.delivery_date
-        order.production_date = payload.delivery_date - timedelta(days=1)
+        order.production_date = new_shift.production_date
     if payload.payment_method is not None:
+        _check_payment_method(ctx, payload.payment_method)
         order.payment_method = payload.payment_method
     if payload.preferred_delivery_time is not None:
         order.preferred_delivery_time = payload.preferred_delivery_time
     if payload.comment is not None:
         order.comment = payload.comment.strip()
 
-    item_pairs = (
-        [(i.product_id, i.qty) for i in payload.items]
-        if payload.items is not None
-        else [(i.product_id, i.ordered_qty) for i in order.items]
-    )
-    lines, subtotal, discount_amount, _, delivery_fee, _, total_amount = evaluate_quote_lines(
-        ctx, item_pairs
-    )
-
+    snapshot_items = before_snapshot["items"]
     if payload.items is not None:
-        for old in list(order.items):
-            await db.delete(old)
-        await db.flush()
-        for line in lines:
-            prod = ctx.prices_by_product[line.product_id].product
-            db.add(
-                OrderItem(
-                    tenant_id=tenant_id,
-                    order_id=order.id,
-                    product_id=line.product_id,
-                    product_sku_snapshot=line.sku,
-                    product_name_ru_snapshot=line.name_ru,
-                    product_name_kk_snapshot=line.name_kk,
-                    unit_snapshot=line.unit.value,
-                    ordered_qty=line.qty,
-                    unit_price=line.unit_price,
-                    discount_amount=quantize_money(
-                        max(line.base_price - line.unit_price, quantize_money(line.unit_price - line.unit_price))
-                    ),
-                    line_total=line.line_total,
-                    price_source=line.price_source.value,
-                    cost_price_snapshot=quantize_money(prod.cost_price) if prod.cost_price is not None else None,
-                )
-            )
-
-    order.pricing_version = ctx.pricing_version
-    order.subtotal_amount = subtotal
-    order.discount_amount = discount_amount
-    order.delivery_fee = delivery_fee
-    order.total_amount = total_amount
+        evaluated = evaluate_quote_lines(ctx, [(i.product_id, i.qty) for i in payload.items])
+        credit_check = await check_order_credit(
+            db, tenant_id=tenant_id, customer_id=order.customer_id, total=evaluated[-1], exclude_order_id=order.id
+        )
+        increased = evaluated[-1] > order.total_amount
+        await replace_order_items(db, order, ctx, evaluated)
+        apply_credit(order, credit_check)
+        if credit_check.requires_approval and increased:
+            if order.status == OrderStatus.SUBMITTED.value:
+                order.credit_approved_by_user_id = None
+            elif actor_role in CREDIT_APPROVER_ROLES:
+                order.credit_approved_by_user_id = actor_user_id
+            else:
+                raise AppError("CREDIT_APPROVAL_REQUIRED", status_code=403, detail=order.credit_warning)
+        snapshot_items = [line.model_dump(mode="json") for line in evaluated[0]]
     order.revision_number += 1
     if is_post_cutoff:
         order.is_post_cutoff_modified = True
@@ -503,8 +526,8 @@ async def edit_admin_order(
     after_snapshot = {
         "delivery_date": order.delivery_date.isoformat(),
         "payment_method": order.payment_method,
-        "total_amount": f"{total_amount:.2f}",
-        "items": [line.model_dump(mode="json") for line in lines],
+        "total_amount": f"{quantize_money(order.total_amount):.2f}",
+        "items": snapshot_items,
     }
 
     db.add(

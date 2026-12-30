@@ -188,7 +188,7 @@ async def transition_order_endpoint(
     order_id: uuid.UUID,
     payload: OrderTransitionRequest,
     request: Request,
-    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR, Role.BAKER, Role.DRIVER)),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR, Role.BAKER, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> AdminOrderDetailResponse:
     return await transition_admin_order(

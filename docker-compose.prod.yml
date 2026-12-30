@@ -12,8 +12,29 @@ services:
     mem_limit: 512m
     cpus: 1.0
 
+  tandyr-migrate:
+    build:
+      target: runtime
+    environment:
+      ENVIRONMENT: production
+      COOKIE_SECURE: "true"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY is required in production}
+      TOKEN_PEPPER: ${TOKEN_PEPPER:?TOKEN_PEPPER is required in production}
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required in production}
+      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required in production}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:?APP_PUBLIC_URL is required in production}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@tandyr-postgres:5432/${POSTGRES_DB}
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@tandyr-postgres:5432/${POSTGRES_DB}
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
   tandyr-backend:
-    ports:
+    build:
+      target: runtime
+    ports: !override
       - "127.0.0.1:${TANDYR_BACKEND_PORT:-8020}:8000"
     environment:
       ENVIRONMENT: production
@@ -25,6 +46,8 @@ services:
       TOKEN_PEPPER: ${TOKEN_PEPPER:?TOKEN_PEPPER is required in production}
       CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required in production}
       CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS is required in production}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:?APP_PUBLIC_URL is required in production}
+      AUTH_MODE: ${PROD_AUTH_MODE:-local}
     read_only: true
     tmpfs:
       - /tmp
@@ -34,11 +57,12 @@ services:
     cpus: 1.0
 
   tandyr-frontend:
-    ports:
+    ports: !override
       - "127.0.0.1:${TANDYR_FRONTEND_PORT:-3020}:3000"
     read_only: true
     tmpfs:
       - /tmp
+      - /app/.next/cache:uid=1001,gid=1001
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/ || exit 1"]
       interval: 20s

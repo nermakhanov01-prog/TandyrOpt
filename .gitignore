@@ -43,3 +43,6 @@ backups/*.sql
 backups/*.dump
 backups/*.gz
 *.tmp
+
+*.tsbuildinfo
+next-env.d.ts

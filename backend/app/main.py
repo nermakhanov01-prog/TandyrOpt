@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import structlog
 from fastapi import FastAPI
@@ -47,7 +48,16 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         environment=settings.environment,
         auth_mode=settings.auth_mode,
     )
+    scheduler = None
+    if settings.enable_scheduler and settings.environment != "test":
+        from app.core.jobs import scheduler_loop
+
+        scheduler = asyncio.create_task(scheduler_loop())
     yield
+    if scheduler is not None:
+        scheduler.cancel()
+        with suppress(asyncio.CancelledError):
+            await scheduler
     await close_db()
     logger.info("tandyropt_backend_stopped")
 
@@ -59,6 +69,9 @@ def create_app() -> FastAPI:
         version="1.0.0",
         description="Wholesale Bakery Management System — Modular Monolith API",
         lifespan=lifespan,
+        docs_url=None if settings.environment == "production" else "/docs",
+        redoc_url=None if settings.environment == "production" else "/redoc",
+        openapi_url=None if settings.environment == "production" else "/openapi.json",
     )
 
     # Middlewares (outermost added last)

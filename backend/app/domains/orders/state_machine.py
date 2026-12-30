@@ -38,6 +38,10 @@ TRANSITION_ROLES: dict[OrderStatus, set[Role]] = {
     OrderStatus.CANCELLED: {Role.OWNER, Role.ADMIN, Role.OPERATOR},
 }
 
+# These statuses are only reachable through the dispatch/delivery workflow.
+WORKFLOW_ONLY_STATUSES = {OrderStatus.DISPATCHED, OrderStatus.DELIVERED, OrderStatus.PARTIALLY_DELIVERED}
+CREDIT_APPROVER_ROLES = {Role.OWNER, Role.ADMIN, Role.ACCOUNTANT}
+
 EDITABLE_BY_ADMIN_STATUSES: set[str] = {
     OrderStatus.DRAFT.value,
     OrderStatus.SUBMITTED.value,

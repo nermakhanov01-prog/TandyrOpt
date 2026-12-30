@@ -2,52 +2,96 @@
   "project": "TandyrOpt v1.0",
   "pilot_tenant": "han-nan",
   "audit_date": "2026-12-28",
-  "verdict": "PASS_PRODUCTION_PILOT_READY",
+  "base_commit": "a9da623",
+  "changes": "uncommitted remediation in working tree",
+  "verdict": "PARTIAL_READY_FOR_SUPERVISED_PILOT",
   "summary_counts": {
     "critical": 0,
     "high": 0,
-    "medium": 0,
-    "low": 0,
-    "info": 2
+    "medium": 2,
+    "low": 4,
+    "info": 1
   },
   "metrics": {
-    "pytest_passed": 45,
+    "pytest_passed": 60,
     "pytest_failed": 0,
     "negative_scenarios_passed": 14,
     "negative_scenarios_total": 14,
-    "total_backend_coverage_pct": 91,
+    "total_backend_coverage_pct": 94,
     "financial_coverage_pct": {
-      "app/domains/returns/service.py": 100,
-      "app/domains/finance/service.py": 99,
-      "app/domains/finance/ar_service.py": 98,
-      "app/domains/reports/service.py": 96,
-      "app/domains/pricing/service.py": 95
+      "app/domains/finance/service.py": 98,
+      "app/domains/finance/allocation.py": 99,
+      "app/domains/finance/ar_service.py": 99,
+      "app/domains/returns/service.py": 96,
+      "app/domains/pricing/service.py": 99,
+      "app/domains/reports/service.py": 99,
+      "app/domains/orders/state_machine.py": 100
     },
-    "playwright_e2e_passed": 12,
-    "playwright_e2e_total": 12,
-    "load_test_concurrent_buyers": 50,
-    "load_test_error_rate_pct": 0.0,
-    "load_test_duplicate_orders": 0,
-    "load_test_ledger_mismatches": 0,
+    "frontend_tests_passed": 15,
+    "playwright_e2e_passed": 22,
+    "playwright_e2e_total": 22,
+    "viewport_checks": 95,
+    "load_test_requests": 973,
+    "load_test_errors": 0,
     "alembic_drift_ops": 0,
     "pg_tables_restored": 45
   },
   "findings": [
     {
-      "id": "INFO-01",
-      "severity": "INFO",
-      "area": "Frontend",
-      "title": "Missing static favicon.ico on /login",
-      "description": "Playwright recorded one 404 console error for /favicon.ico on /login. Zero functional or visual impact.",
-      "recommendation": "Add a static frontend/public/favicon.ico in a minor polish commit."
+      "id": "SEC-01",
+      "severity": "MEDIUM",
+      "area": "Security",
+      "title": "Rate limiting depends on a correctly configured reverse proxy",
+      "description": "Client IP is taken from X-Forwarded-For when the peer is in TRUSTED_PROXIES. Next.js forwards a client-supplied header unchanged, so production must sit behind a reverse proxy that appends the real client address. The limiter is in-process memory, so each of the 2 workers keeps its own counters.",
+      "recommendation": "Deploy behind nginx/Caddy that sets X-Forwarded-For; narrow TRUSTED_PROXIES to the proxy network; move counters to a shared store when scaling out."
     },
     {
-      "id": "INFO-02",
+      "id": "SEC-02",
+      "severity": "LOW",
+      "area": "Dependencies",
+      "title": "npm audit reports advisories in bundled PostCSS and Zod 3",
+      "description": "PostCSS bundled with Next.js 15.5.31 is used at build time on project-owned CSS. Zod 3 is used only in the browser login form. Fixes require major upgrades (Next 16, Zod 4).",
+      "recommendation": "Plan the Next 16 and Zod 4 upgrades in a later release."
+    },
+    {
+      "id": "PERF-01",
+      "severity": "MEDIUM",
+      "area": "Performance",
+      "title": "AR aging reads the full ledger history of indebted customers",
+      "description": "With 41,600 ledger entries and 8 concurrent dashboard/aging requests, p95 was about 2.0 s.",
+      "recommendation": "Persist or cache open-charge snapshots before growing beyond the pilot scale."
+    },
+    {
+      "id": "OPS-01",
+      "severity": "LOW",
+      "area": "Operations",
+      "title": "Several lists are capped without UI pagination",
+      "description": "Payments and ledger show the latest 200, returns 500, production plans 60, dispatches 100, and order exports 500 rows. Unsettled cash collections are always included.",
+      "recommendation": "Add pagination to these screens as volume grows."
+    },
+    {
+      "id": "OPS-02",
+      "severity": "LOW",
+      "area": "Database",
+      "title": "Downgrading migration 0009 is refused once new statuses are in use",
+      "description": "Rows with the new statuses cannot be represented in revision 0008, so the downgrade aborts atomically.",
+      "recommendation": "Roll back a production deployment from the pre-migration backup."
+    },
+    {
+      "id": "UI-01",
+      "severity": "LOW",
+      "area": "Frontend",
+      "title": "Some server messages and export headers remain in one language",
+      "description": "Backend error details, report export headers and the audit log action codes are not localized. Explicit payment allocation is available through the API only; the UI offers FIFO and per-order payment.",
+      "recommendation": "Extend localization of server messages and exports after pilot feedback."
+    },
+    {
+      "id": "PROC-01",
       "severity": "INFO",
-      "area": "Performance / Capacity",
-      "title": "Single-worker dev pool queuing under 50-buyer simultaneous burst",
-      "description": "Order submit p95 reached 2.52s under 50 simultaneous buyers against a single-worker 512MB container with SQLAlchemy pool_size=10; 0 errors and 0 duplicate orders occurred.",
-      "recommendation": "Scale Uvicorn workers (2-4) and pool_size/PgBouncer for deployments exceeding 100 simultaneous buyers."
+      "area": "Process",
+      "title": "Self-audit of uncommitted changes",
+      "description": "This audit was produced by the same agent that implemented the remediation. The remediation is in the working tree on top of commit a9da623 and has not been committed.",
+      "recommendation": "Review and commit the changes, and have a person run a pilot walkthrough."
     }
   ]
 }

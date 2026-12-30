@@ -1,40 +1,154 @@
 {
-  "concurrent_buyers": 50,
-  "seed_elapsed_seconds": 3.29,
-  "burst_elapsed_seconds": 7.287,
-  "total_buyer_requests": 200,
-  "buyer_throughput_rps": 27.45,
+  "profile": {
+    "customers": 100,
+    "products": 50,
+    "drivers": 10,
+    "concurrent_buyers": 50,
+    "history_days": 365,
+    "history_orders": 36500,
+    "history_ledger_entries": 41600,
+    "units_for_day": 10000
+  },
+  "server": "uvicorn 2 workers",
+  "seed_seconds": 15.8,
+  "buyer_burst_seconds": 5.27,
+  "driver_phase_seconds": 5.46,
+  "total_requests": 973,
   "error_count": 0,
-  "error_rate_pct": 0.0,
   "errors_sample": [],
-  "quote_latency_ms": {
-    "p50": 1573.47,
-    "p95": 2065.38,
-    "p99": 2081.62,
-    "mean": 1596.05
+  "latency_ms": {
+    "customer_session": {
+      "n": 100,
+      "p50": 593.1,
+      "p95": 1612.6,
+      "p99": 2117.9,
+      "mean": 687.0
+    },
+    "catalog": {
+      "n": 100,
+      "p50": 243.0,
+      "p95": 510.8,
+      "p99": 593.1,
+      "mean": 280.0
+    },
+    "quote": {
+      "n": 100,
+      "p50": 336.8,
+      "p95": 634.4,
+      "p99": 716.4,
+      "mean": 366.4
+    },
+    "order_create": {
+      "n": 100,
+      "p50": 699.4,
+      "p95": 1336.6,
+      "p99": 1419.3,
+      "mean": 798.2
+    },
+    "order_replay": {
+      "n": 100,
+      "p50": 141.1,
+      "p95": 471.1,
+      "p99": 563.9,
+      "mean": 172.1
+    },
+    "order_confirm": {
+      "n": 100,
+      "p50": 146.4,
+      "p95": 217.9,
+      "p99": 247.5,
+      "mean": 148.8
+    },
+    "plan_generate": {
+      "n": 1,
+      "p50": 146.2,
+      "p95": 146.2,
+      "p99": 146.2,
+      "mean": 146.2
+    },
+    "batch": {
+      "n": 50,
+      "p50": 13.5,
+      "p95": 21.0,
+      "p99": 25.0,
+      "mean": 14.3
+    },
+    "plan_complete": {
+      "n": 1,
+      "p50": 47.4,
+      "p95": 47.4,
+      "p99": 47.4,
+      "mean": 47.4
+    },
+    "dispatch_create": {
+      "n": 10,
+      "p50": 328.3,
+      "p95": 804.9,
+      "p99": 804.9,
+      "mean": 414.8
+    },
+    "delivery_confirm": {
+      "n": 100,
+      "p50": 318.0,
+      "p95": 477.0,
+      "p99": 541.9,
+      "mean": 314.5
+    },
+    "cash_collect": {
+      "n": 100,
+      "p50": 81.0,
+      "p95": 254.1,
+      "p99": 298.7,
+      "mean": 106.0
+    },
+    "payments_list": {
+      "n": 1,
+      "p50": 10.9,
+      "p95": 10.9,
+      "p99": 10.9,
+      "mean": 10.9
+    },
+    "payment_confirm": {
+      "n": 100,
+      "p50": 250.9,
+      "p95": 870.3,
+      "p99": 1301.5,
+      "mean": 384.8
+    },
+    "dashboard": {
+      "n": 4,
+      "p50": 1891.3,
+      "p95": 2018.6,
+      "p99": 2018.6,
+      "mean": 1954.6
+    },
+    "ar_aging": {
+      "n": 4,
+      "p50": 1897.2,
+      "p95": 2010.7,
+      "p99": 2010.7,
+      "mean": 1951.6
+    },
+    "orders_list": {
+      "n": 1,
+      "p50": 32.7,
+      "p95": 32.7,
+      "p99": 32.7,
+      "mean": 32.7
+    },
+    "report_year_orders": {
+      "n": 1,
+      "p50": 230.1,
+      "p95": 230.1,
+      "p99": 230.1,
+      "mean": 230.1
+    }
   },
-  "order_latency_ms": {
-    "p50": 1799.17,
-    "p95": 2522.83,
-    "p99": 2806.09,
-    "mean": 1972.54
-  },
-  "idempotent_replay_latency_ms": {
-    "p50": 657.85,
-    "p95": 1464.3,
-    "p99": 1495.96
-  },
-  "admin_dashboard_and_ar_latency_ms": {
-    "requests": 20,
-    "p50": 1340.45,
-    "p95": 1365.19,
-    "p99": 1365.46
-  },
-  "db_integrity": {
-    "expected_unique_orders": 50,
-    "actual_unique_orders": 50,
-    "duplicate_orders": 0,
-    "ledger_customers_checked": 50,
-    "ledger_balance_mismatches": 0
+  "integrity": {
+    "expected_orders": 100,
+    "created_orders": 100,
+    "delivered_orders": 100,
+    "confirmed_payments": 100,
+    "ledger_tail_mismatches": 0
   }
 }

@@ -60,6 +60,8 @@ export interface ApiErrorBody {
   code?: string;
   detail?: string;
   status?: number;
+  meta?: Record<string, unknown>;
+  errors?: { loc: (string | number)[]; msg: string }[];
 }
 
 export type PaymentType = "CASH" | "BANK_TRANSFER" | "QR" | "INVOICE" | "MIXED";
@@ -72,6 +74,7 @@ export interface CustomerLocation {
   label: string;
   address: string;
   district: string | null;
+  route_id?: string | null;
   preferred_delivery_time: string | null;
   is_primary: boolean;
   is_active: boolean;
@@ -109,6 +112,11 @@ export interface Customer {
   preferred_delivery_time: string | null;
   is_active: boolean;
   has_step_up_pin: boolean;
+  locale?: string | null;
+  comment?: string | null;
+  price_list_id?: string | null;
+  default_route_id?: string | null;
+  customer_group_id?: string | null;
   locations: CustomerLocation[];
   credit_settings: CustomerCreditSettings | null;
   active_token: CustomerAccessTokenSummary | null;

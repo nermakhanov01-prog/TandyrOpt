@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.types import MAX_MONEY
 from app.domains.audit.service import record_audit_event
 from app.domains.customers.models import (
     CreditPolicy,
@@ -21,6 +22,7 @@ from app.domains.customers.models import (
     PaymentType,
     ReturnCreditPolicy,
 )
+from app.domains.tenants.models import TenantSettings
 from app.domains.customers.schemas import (
     ImportCommitRequest,
     ImportCommitResponse,
@@ -251,6 +253,9 @@ async def commit_customer_import(
         .all()
     )
 
+    default_policy = (
+        await db.execute(select(TenantSettings.default_credit_policy).where(TenantSettings.tenant_id == tenant_id))
+    ).scalar_one_or_none() or CreditPolicy.WARN_ONLY.value
     created_ids: list[uuid.UUID] = []
     skipped = 0
 
@@ -269,6 +274,19 @@ async def commit_customer_import(
             skipped += 1
             continue
 
+        try:
+            limit = Decimal(row.credit_limit)
+        except InvalidOperation as exc:
+            raise AppError("VALIDATION_ERROR", status_code=422, detail=f"Row {row.row_number}: bad credit_limit") from exc
+        if (
+            not limit.is_finite() or limit < 0 or limit > MAX_MONEY
+            or not 0 <= row.payment_term_days <= 365
+            or row.payment_type not in {t.value for t in PaymentType}
+            or not 10 <= len(norm_phone) <= 24
+            or len(row.shop_name) > 200 or len(row.contact_person) > 200
+            or len(row.phone) > 32 or len(row.whatsapp or "") > 32 or len(row.district or "") > 120
+        ):
+            raise AppError("VALIDATION_ERROR", status_code=422, detail=f"Row {row.row_number}: invalid values")
         customer = Customer(
             tenant_id=tenant_id,
             shop_name=row.shop_name.strip(),
@@ -299,7 +317,7 @@ async def commit_customer_import(
                 customer_id=customer.id,
                 credit_limit=quantize_money(Decimal(row.credit_limit)),
                 payment_term_days=row.payment_term_days,
-                credit_policy=CreditPolicy.WARN_ONLY.value,
+                credit_policy=default_policy,
                 returns_allowed=True,
                 return_credit_policy=ReturnCreditPolicy.APPROVAL_REQUIRED.value,
             )

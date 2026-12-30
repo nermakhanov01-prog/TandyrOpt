@@ -1,21 +1,17 @@
 from __future__ import annotations
 
-import io
 import math
 import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import AppError
+from app.core.exports import build_pdf
 from app.domains.audit.service import record_audit_event
 from app.domains.orders.models import Order, OrderItem, OrderStatus, OrderStatusHistory
 from app.domains.production.models import (
@@ -41,6 +37,44 @@ from app.domains.production.schemas import (
     ShortageAllocationRequest,
 )
 from app.domains.products.models import Product, ProductUnit, ReserveType
+
+
+async def _advisory(db: AsyncSession, key: str) -> None:
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": key})
+
+
+async def _lock_plan(db: AsyncSession, tenant_id: uuid.UUID, plan_id: uuid.UUID) -> ProductionPlan:
+    day = (
+        await db.execute(
+            select(ProductionPlan.delivery_date).where(ProductionPlan.tenant_id == tenant_id, ProductionPlan.id == plan_id)
+        )
+    ).scalar_one_or_none()
+    if day is None:
+        raise AppError("NOT_FOUND", status_code=404, detail="Production plan not found")
+    await _advisory(db, f"plan:{tenant_id}:{day}")
+    return (
+        await db.execute(
+            select(ProductionPlan)
+            .options(selectinload(ProductionPlan.items))
+            .where(ProductionPlan.tenant_id == tenant_id, ProductionPlan.id == plan_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def _linked_order_ids(db: AsyncSession, plan: ProductionPlan) -> list[uuid.UUID]:
+    return list(
+        (
+            await db.execute(
+                select(ProductionPlanOrderLink.order_id).where(
+                    ProductionPlanOrderLink.tenant_id == plan.tenant_id,
+                    ProductionPlanOrderLink.plan_id == plan.id,
+                    ProductionPlanOrderLink.is_active.is_(True),
+                )
+            )
+        ).scalars()
+    )
 
 
 def _calc_reserve_qty(product: Product, ordered_qty: Decimal) -> Decimal:
@@ -84,15 +118,7 @@ async def _serialize_plan(db: AsyncSession, plan: ProductionPlan) -> ProductionP
         ).scalars().all()
         prods = {p.id: p for p in rows}
 
-    links_count = (
-        await db.execute(
-            select(func.count(ProductionPlanOrderLink.id)).where(
-                ProductionPlanOrderLink.tenant_id == plan.tenant_id,
-                ProductionPlanOrderLink.plan_id == plan.id,
-                ProductionPlanOrderLink.is_active.is_(True),
-            )
-        )
-    ).scalar_one()
+    linked_ids = await _linked_order_ids(db, plan)
 
     batches = (
         await db.execute(
@@ -135,7 +161,8 @@ async def _serialize_plan(db: AsyncSession, plan: ProductionPlan) -> ProductionP
         parent_plan_id=plan.parent_plan_id,
         diff_summary_json=plan.diff_summary_json,
         notes=plan.notes,
-        linked_order_count=int(links_count),
+        linked_order_count=len(linked_ids),
+        linked_order_ids=linked_ids,
         completed_at=plan.completed_at,
         created_at=plan.created_at,
         items=item_responses,
@@ -179,6 +206,18 @@ async def generate_or_revise_plan(
     actor_role: str,
     payload: GeneratePlanRequest,
 ) -> ProductionPlanResponse:
+    await _advisory(db, f"plan:{tenant_id}:{payload.delivery_date}")
+    if payload.shift_id is not None:
+        shift = (
+            await db.execute(
+                select(ProductionShift.id).where(
+                    ProductionShift.tenant_id == tenant_id, ProductionShift.id == payload.shift_id
+                )
+            )
+        ).first()
+        if shift is None:
+            raise AppError("NOT_FOUND", status_code=404, detail="Shift not found")
+
     # 1. Load eligible orders for this delivery_date
     order_stmt = (
         select(Order)
@@ -194,7 +233,23 @@ async def generate_or_revise_plan(
             (Order.shift_id == payload.shift_id) | (Order.shift_id.is_(None))
         )
 
+    order_stmt = order_stmt.order_by(Order.id).with_for_update().execution_options(populate_existing=True)
     orders = list((await db.execute(order_stmt)).scalars().all())
+    busy = set(
+        (
+            await db.execute(
+                select(ProductionPlanOrderLink.order_id)
+                .join(ProductionPlan, ProductionPlan.id == ProductionPlanOrderLink.plan_id)
+                .where(
+                    ProductionPlanOrderLink.tenant_id == tenant_id,
+                    ProductionPlanOrderLink.is_active.is_(True),
+                    ProductionPlan.delivery_date == payload.delivery_date,
+                    ProductionPlan.shift_id.is_distinct_from(payload.shift_id),
+                )
+            )
+        ).scalars()
+    )
+    orders = [o for o in orders if o.id not in busy]
     if not orders:
         raise AppError(
             "NO_ORDERS_FOR_PRODUCTION",
@@ -334,6 +389,8 @@ async def generate_or_revise_plan(
                 is_active=True,
             )
         )
+        if payload.shift_id is not None:
+            o.shift_id = payload.shift_id
         if o.status == OrderStatus.CONFIRMED.value:
             o.status = OrderStatus.IN_PRODUCTION.value
             db.add(
@@ -393,7 +450,7 @@ async def list_plans(
         stmt = stmt.where(ProductionPlan.status != ProductionPlanStatus.SUPERSEDED.value)
     stmt = stmt.order_by(
         ProductionPlan.delivery_date.desc(), ProductionPlan.revision_number.desc()
-    )
+    ).limit(60)
     plans = list((await db.execute(stmt)).scalars().all())
     return [await _serialize_plan(db, p) for p in plans]
 
@@ -406,6 +463,7 @@ async def get_plan(
             select(ProductionPlan)
             .options(selectinload(ProductionPlan.items))
             .where(ProductionPlan.tenant_id == tenant_id, ProductionPlan.id == plan_id)
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if plan is None:
@@ -429,16 +487,7 @@ async def record_batch(
             detail="defect_qty cannot exceed produced_qty",
         )
 
-    plan = (
-        await db.execute(
-            select(ProductionPlan)
-            .options(selectinload(ProductionPlan.items))
-            .where(ProductionPlan.tenant_id == tenant_id, ProductionPlan.id == plan_id)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if plan is None:
-        raise AppError("NOT_FOUND", status_code=404, detail="Production plan not found")
+    plan = await _lock_plan(db, tenant_id, plan_id)
     if plan.status in (ProductionPlanStatus.COMPLETED.value, ProductionPlanStatus.SUPERSEDED.value):
         raise AppError(
             "PLAN_NOT_EDITABLE",
@@ -479,6 +528,7 @@ async def record_batch(
     plan_item.status = st
 
     if good_delta > 0:
+        await _advisory(db, f"stock:{tenant_id}:{plan.delivery_date}")
         db.add(
             InventoryMovement(
                 tenant_id=tenant_id,
@@ -523,21 +573,65 @@ async def allocate_shortage(
     actor_role: str,
     payload: ShortageAllocationRequest,
 ) -> ProductionPlanResponse:
-    plan = (
-        await db.execute(
-            select(ProductionPlan)
-            .options(selectinload(ProductionPlan.items))
-            .where(ProductionPlan.tenant_id == tenant_id, ProductionPlan.id == plan_id)
-        )
-    ).scalar_one_or_none()
-    if plan is None:
-        raise AppError("NOT_FOUND", status_code=404, detail="Production plan not found")
+    plan = await _lock_plan(db, tenant_id, plan_id)
 
+    if plan.status != ProductionPlanStatus.IN_PROGRESS.value:
+        raise AppError("PLAN_NOT_EDITABLE", status_code=409, detail="Plan is not IN_PROGRESS")
     plan_item = next((i for i in plan.items if i.product_id == payload.product_id), None)
     if plan_item is None:
         raise AppError("PRODUCT_NOT_IN_PLAN", status_code=422, detail="Product not in plan")
 
-    total_alloc = sum((a.allocated_qty for a in payload.allocations), Decimal("0"))
+    linked_order_ids = set(await _linked_order_ids(db, plan))
+    active_orders = list(
+        (
+            await db.execute(
+                select(Order.id)
+                .where(
+                    Order.tenant_id == tenant_id,
+                    Order.id.in_(linked_order_ids),
+                    Order.status == OrderStatus.IN_PRODUCTION.value,
+                )
+                .order_by(Order.id)
+                .with_for_update()
+            )
+        ).scalars()
+    )
+    items = {
+        oi.id: oi
+        for oi in (
+            await db.execute(
+                select(OrderItem)
+                .where(
+                    OrderItem.tenant_id == tenant_id,
+                    OrderItem.order_id.in_(active_orders),
+                    OrderItem.product_id == payload.product_id,
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    }
+    requested: dict[uuid.UUID, Decimal] = {}
+    for line in payload.allocations:
+        if line.order_id not in linked_order_ids:
+            raise AppError("ORDER_NOT_IN_PLAN", status_code=422, detail="Order is not linked to this production plan")
+        oi = items.get(line.order_item_id)
+        if oi is None or oi.order_id != line.order_id:
+            raise AppError("NOT_FOUND", status_code=404, detail="Order item not found")
+        if oi.id in requested:
+            raise AppError("VALIDATION_ERROR", status_code=422, detail="Duplicate order item")
+        if line.allocated_qty > oi.ordered_qty:
+            raise AppError(
+                "ALLOCATION_EXCEEDS_ORDERED",
+                status_code=422,
+                detail="Allocated quantity cannot exceed ordered quantity",
+            )
+        requested[oi.id] = line.allocated_qty
+
+    total_alloc = sum(
+        (requested.get(oi.id, oi.allocated_qty if oi.allocated_qty is not None else oi.ordered_qty)
+         for oi in items.values()),
+        Decimal("0"),
+    )
     if total_alloc > plan_item.good_qty:
         raise AppError(
             "ALLOCATION_EXCEEDS_PRODUCED",
@@ -545,45 +639,8 @@ async def allocate_shortage(
             detail="Total allocated quantity exceeds good produced quantity",
             extra={"good_qty": str(plan_item.good_qty), "requested": str(total_alloc)},
         )
-
-    linked_order_ids = set(
-        (
-            await db.execute(
-                select(ProductionPlanOrderLink.order_id).where(
-                    ProductionPlanOrderLink.tenant_id == tenant_id,
-                    ProductionPlanOrderLink.plan_id == plan.id,
-                    ProductionPlanOrderLink.is_active.is_(True),
-                )
-            )
-        ).scalars().all()
-    )
-
-    for line in payload.allocations:
-        if line.order_id not in linked_order_ids:
-            raise AppError(
-                "ORDER_NOT_IN_PLAN",
-                status_code=422,
-                detail="Order is not linked to this production plan",
-            )
-        oi = (
-            await db.execute(
-                select(OrderItem).where(
-                    OrderItem.tenant_id == tenant_id,
-                    OrderItem.id == line.order_item_id,
-                    OrderItem.order_id == line.order_id,
-                    OrderItem.product_id == payload.product_id,
-                )
-            )
-        ).scalar_one_or_none()
-        if oi is None:
-            raise AppError("NOT_FOUND", status_code=404, detail="Order item not found")
-        if line.allocated_qty > oi.ordered_qty:
-            raise AppError(
-                "ALLOCATION_EXCEEDS_ORDERED",
-                status_code=422,
-                detail="Allocated quantity cannot exceed ordered quantity",
-            )
-        oi.allocated_qty = line.allocated_qty
+    for item_id, qty in requested.items():
+        items[item_id].allocated_qty = qty
 
     await record_audit_event(
         db,
@@ -607,6 +664,35 @@ async def allocate_shortage(
     return await get_plan(db, tenant_id=tenant_id, plan_id=plan.id)
 
 
+async def _auto_allocate_shortages(db: AsyncSession, plan: ProductionPlan, orders: list[Order]) -> None:
+    """Proportionally distribute remaining shortages so READY orders fit produced stock."""
+    by_prod: dict[uuid.UUID, list[OrderItem]] = defaultdict(list)
+    for o in orders:
+        for it in o.items:
+            by_prod[it.product_id].append(it)
+    for pi in plan.items:
+        items = by_prod.get(pi.product_id, [])
+        current = [it.allocated_qty if it.allocated_qty is not None else it.ordered_qty for it in items]
+        total = sum(current, Decimal("0"))
+        if total <= pi.good_qty:
+            continue
+        product = (
+            await db.execute(select(Product).where(Product.tenant_id == plan.tenant_id, Product.id == pi.product_id))
+        ).scalar_one()
+        step = Decimal(1).scaleb(-product.qty_precision)
+        remaining = pi.good_qty
+        for it, cur in zip(items, current, strict=True):
+            share = (cur * pi.good_qty / total).quantize(step, rounding=ROUND_FLOOR)
+            it.allocated_qty = share
+            remaining -= share
+        for it in items:
+            if remaining <= 0:
+                break
+            extra = min(remaining, it.ordered_qty - it.allocated_qty)
+            it.allocated_qty += extra
+            remaining -= extra
+
+
 async def complete_plan(
     db: AsyncSession,
     *,
@@ -615,42 +701,30 @@ async def complete_plan(
     actor_user_id: uuid.UUID,
     actor_role: str,
 ) -> ProductionPlanResponse:
-    plan = (
-        await db.execute(
-            select(ProductionPlan)
-            .options(selectinload(ProductionPlan.items))
-            .where(ProductionPlan.tenant_id == tenant_id, ProductionPlan.id == plan_id)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if plan is None:
-        raise AppError("NOT_FOUND", status_code=404, detail="Production plan not found")
+    plan = await _lock_plan(db, tenant_id, plan_id)
     if plan.status != ProductionPlanStatus.IN_PROGRESS.value:
         raise AppError("INVALID_STATE", status_code=409, detail="Plan is not IN_PROGRESS")
 
     plan.status = ProductionPlanStatus.COMPLETED.value
     plan.completed_at = datetime.now(UTC)
 
-    links = (
-        await db.execute(
-            select(ProductionPlanOrderLink.order_id).where(
-                ProductionPlanOrderLink.tenant_id == tenant_id,
-                ProductionPlanOrderLink.plan_id == plan.id,
-                ProductionPlanOrderLink.is_active.is_(True),
-            )
-        )
-    ).scalars().all()
-
+    links = await _linked_order_ids(db, plan)
     if links:
         orders = (
             await db.execute(
-                select(Order).where(
+                select(Order)
+                .options(selectinload(Order.items))
+                .where(
                     Order.tenant_id == tenant_id,
                     Order.id.in_(links),
                     Order.status == OrderStatus.IN_PRODUCTION.value,
                 )
+                .order_by(Order.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalars().all()
+        await _auto_allocate_shortages(db, plan, list(orders))
         for o in orders:
             o.status = OrderStatus.READY.value
             db.add(
@@ -731,12 +805,39 @@ async def create_inventory_adjustment(
         InventoryMovementType.WRITEOFF.value,
     ):
         raise AppError("VALIDATION_ERROR", status_code=422, detail="Invalid adjustment type")
+    delta = payload.qty_delta
+    if delta == 0:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="qty_delta cannot be zero")
+    if payload.movement_type == InventoryMovementType.WRITEOFF.value:
+        delta = -abs(delta)
+    product = (
+        await db.execute(select(Product.id).where(Product.tenant_id == tenant_id, Product.id == payload.product_id))
+    ).first()
+    if product is None:
+        raise AppError("NOT_FOUND", status_code=404, detail="Product not found")
+    await _advisory(db, f"stock:{tenant_id}:{payload.delivery_date}")
+    available = Decimal(
+        str(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(InventoryMovement.qty_delta), 0)).where(
+                        InventoryMovement.tenant_id == tenant_id,
+                        InventoryMovement.delivery_date == payload.delivery_date,
+                        InventoryMovement.product_id == payload.product_id,
+                    )
+                )
+            ).scalar_one()
+        )
+    )
+    if available + delta < 0:
+        raise AppError("INSUFFICIENT_STOCK", status_code=422, detail="Adjustment would make stock negative",
+                       extra={"available": str(available)})
     mv = InventoryMovement(
         tenant_id=tenant_id,
         product_id=payload.product_id,
         delivery_date=payload.delivery_date,
         movement_type=payload.movement_type,
-        qty_delta=payload.qty_delta,
+        qty_delta=delta,
         reference_type="manual_adjustment",
         reason=payload.reason,
         created_by_user_id=actor_user_id,
@@ -753,7 +854,7 @@ async def create_inventory_adjustment(
         entity_type="inventory_movement",
         entity_id=mv.id,
         reason=payload.reason,
-        after_state={"product_id": str(payload.product_id), "qty_delta": str(payload.qty_delta)},
+        after_state={"product_id": str(payload.product_id), "qty_delta": str(delta)},
     )
     await db.commit()
     await db.refresh(mv)
@@ -761,42 +862,15 @@ async def create_inventory_adjustment(
 
 
 def export_production_sheet_pdf(plan: ProductionPlanResponse) -> bytes:
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4)
-    styles = getSampleStyleSheet()
-    elements = [
-        Paragraph(
-            f"TandyrOpt Production Sheet — Delivery {plan.delivery_date.isoformat()} (Rev {plan.revision_number})",
-            styles["Heading2"],
-        ),
-        Paragraph(f"Status: {plan.status} | Linked Orders: {plan.linked_order_count}", styles["Normal"]),
-        Spacer(1, 10),
+    rows = [
+        [it.product_sku, it.product_name_ru, it.unit, it.ordered_qty, it.reserve_qty, it.planned_qty,
+         it.good_qty, it.defect_qty, it.shortage_qty]
+        for it in plan.items
     ]
-    data = [["SKU", "Unit", "Ordered", "Reserve", "Planned", "Good", "Defect", "Shortage"]]
-    for it in plan.items:
-        data.append(
-            [
-                it.product_sku,
-                it.unit,
-                str(it.ordered_qty),
-                str(it.reserve_qty),
-                str(it.planned_qty),
-                str(it.good_qty),
-                str(it.defect_qty),
-                str(it.shortage_qty),
-            ]
-        )
-    t = Table(data, repeatRows=1)
-    t.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#78350F")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
-            ]
-        )
+    return build_pdf(
+        f"Production sheet — {plan.delivery_date.isoformat()} (rev {plan.revision_number})",
+        ["SKU", "Product", "Unit", "Ordered", "Reserve", "Planned", "Good", "Defect", "Shortage"],
+        rows,
+        subtitle=f"Status: {plan.status} | Orders: {plan.linked_order_count}",
+        wide=True,
     )
-    elements.append(t)
-    doc.build(elements)
-    return buf.getvalue()

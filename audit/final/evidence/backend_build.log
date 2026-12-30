@@ -1,0 +1,90 @@
+ Image tandyropt-tandyr-backend Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.10kB done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from backend.Dockerfile
+#2 transferring dockerfile: 1.77kB done
+#2 DONE 0.0s
+
+#3 [auth] docker/dockerfile:pull token for registry-1.docker.io
+#3 DONE 0.0s
+
+#4 resolve image config for docker-image://docker.io/docker/dockerfile:1.7
+#4 DONE 1.3s
+
+#5 docker-image://docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+#5 resolve docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e done
+#5 CACHED
+
+#6 [auth] library/python:pull token for registry-1.docker.io
+#6 DONE 0.0s
+
+#7 [internal] load metadata for docker.io/library/python:3.12-slim
+#7 DONE 0.9s
+
+#8 [internal] load .dockerignore
+#8 transferring context: 117B done
+#8 DONE 0.0s
+
+#9 [base 1/7] FROM docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+#9 resolve docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 done
+#9 DONE 0.0s
+
+#10 [internal] load build context
+#10 transferring context: 38.61kB done
+#10 DONE 0.0s
+
+#11 [builder 2/5] WORKDIR /build
+#11 CACHED
+
+#12 [builder 5/5] RUN mkdir -p app seeds && touch app/__init__.py seeds/__init__.py     && python -m venv /opt/venv     && /opt/venv/bin/pip install --upgrade pip     && /opt/venv/bin/pip install .     && /opt/venv/bin/pip uninstall -y tandyropt-backend
+#12 CACHED
+
+#13 [base 6/7] COPY --chown=tandyr:tandyr migrations ./migrations
+#13 CACHED
+
+#14 [base 3/7] WORKDIR /app
+#14 CACHED
+
+#15 [builder 3/5] RUN apt-get update && apt-get install -y --no-install-recommends     build-essential libpq-dev     && rm -rf /var/lib/apt/lists/*
+#15 CACHED
+
+#16 [base 2/7] RUN apt-get update && apt-get install -y --no-install-recommends     libpq5 curl     && rm -rf /var/lib/apt/lists/*     && groupadd --system --gid 1001 tandyr     && useradd --system --uid 1001 --gid tandyr tandyr
+#16 CACHED
+
+#17 [base 4/7] COPY --chown=tandyr:tandyr alembic.ini pyproject.toml ./
+#17 CACHED
+
+#18 [base 7/7] COPY --chown=tandyr:tandyr seeds ./seeds
+#18 CACHED
+
+#19 [builder 4/5] COPY pyproject.toml ./
+#19 CACHED
+
+#20 [base 5/7] COPY --chown=tandyr:tandyr app ./app
+#20 CACHED
+
+#21 [dev-builder 1/1] RUN /opt/venv/bin/pip install ".[dev]" && /opt/venv/bin/pip uninstall -y tandyropt-backend
+#21 CACHED
+
+#22 [dev 1/2] COPY --from=dev-builder /opt/venv /opt/venv
+#22 CACHED
+
+#23 [dev 2/2] COPY --chown=tandyr:tandyr tests ./tests
+#23 DONE 0.0s
+
+#24 exporting to image
+#24 exporting layers 0.0s done
+#24 exporting manifest sha256:7712225ec5f9ee733f24722b60bf143078c9ec1adecafdfd256e76b236f8ae71 done
+#24 exporting config sha256:5ef4da426cc6e6eacc87f336a0d007da93cad2feb96de6f2f8132277b6aeb8f0 done
+#24 exporting attestation manifest sha256:69a9709fc6a831f974af0f446bac42376acc86857bb2f44076905eb45ae1a6ea
+#24 exporting attestation manifest sha256:69a9709fc6a831f974af0f446bac42376acc86857bb2f44076905eb45ae1a6ea done
+#24 exporting manifest list sha256:046b24a51dcbfeb98911deff43ab740a480dccaf0945a52a7a7ded26fd79f5a6 done
+#24 naming to docker.io/library/tandyropt-tandyr-backend:latest done
+#24 unpacking to docker.io/library/tandyropt-tandyr-backend:latest done
+#24 DONE 0.1s
+
+#25 resolving provenance for metadata file
+#25 DONE 0.0s
+ Image tandyropt-tandyr-backend Built 

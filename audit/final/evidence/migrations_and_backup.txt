@@ -1,10 +1,58 @@
-=== ALEMBIC CHECK ===
+== alembic check on tandyropt_test
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
 No new upgrade operations detected.
-=== ALEMBIC DOWNGRADE BASE & UPGRADE HEAD ON tandyropt_test ===
-=== BACKUP & RESTORE ROUNDTRIP ===
+== downgrade of populated 0009 is refused atomically (new statuses cannot be represented in 0008)
+psycopg.errors.CheckViolation: check constraint "ck_payments_payments_valid_status" of relation "payments" is violated by some row
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0009_remediation (head)
+== empty schema roundtrip
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_stage1_core, Stage 1: tenants, auth/rbac, audit, jobs, idempotency, product catalog
+INFO  [alembic.runtime.migration] Running upgrade 0001_stage1_core -> 0002_stage2_customers, Stage 2: customer groups, customers, locations, credit settings, personal access tokens
+INFO  [alembic.runtime.migration] Running upgrade 0002_stage2_customers -> 0003_stage3_pricing_orders, Stage 3: pricing engine (price lists, customer prices, quotes) and orders/revisions
+INFO  [alembic.runtime.migration] Running upgrade 0003_stage3_pricing_orders -> 0004_stage5_production, Stage 5: production shifts, plans, order links, items, batches, and inventory movements
+INFO  [alembic.runtime.migration] Running upgrade 0004_stage5_production -> 0005_stage6_dispatch_delivery, Stage 6: vehicles, drivers, routes, route stops, dispatches, dispatch items, deliveries
+INFO  [alembic.runtime.migration] Running upgrade 0005_stage6_dispatch_delivery -> 0006_stage7_returns, Stage 7: returns and return_items
+INFO  [alembic.runtime.migration] Running upgrade 0006_stage7_returns -> 0007_stage8_financial_ledger, Stage 8: immutable financial_ledger (with PG immutability trigger), payments, allocations, cash custody
+INFO  [alembic.runtime.migration] Running upgrade 0007_stage8_financial_ledger -> 0008_stage9_notifications, Stage 9: notifications table for debt reminders and operational alerts
+INFO  [alembic.runtime.migration] Running upgrade 0008_stage9_notifications -> 0009_remediation, Remediation: complete ledger operations, credit allocations, snapshots and integrity
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0009_remediation -> 0008_stage9_notifications, Remediation: complete ledger operations, credit allocations, snapshots and integrity
+INFO  [alembic.runtime.migration] Running downgrade 0008_stage9_notifications -> 0007_stage8_financial_ledger, Stage 9: notifications table for debt reminders and operational alerts
+INFO  [alembic.runtime.migration] Running downgrade 0007_stage8_financial_ledger -> 0006_stage7_returns, Stage 8: immutable financial_ledger (with PG immutability trigger), payments, allocations, cash custody
+INFO  [alembic.runtime.migration] Running downgrade 0006_stage7_returns -> 0005_stage6_dispatch_delivery, Stage 7: returns and return_items
+INFO  [alembic.runtime.migration] Running downgrade 0005_stage6_dispatch_delivery -> 0004_stage5_production, Stage 6: vehicles, drivers, routes, route stops, dispatches, dispatch items, deliveries
+INFO  [alembic.runtime.migration] Running downgrade 0004_stage5_production -> 0003_stage3_pricing_orders, Stage 5: production shifts, plans, order links, items, batches, and inventory movements
+INFO  [alembic.runtime.migration] Running downgrade 0003_stage3_pricing_orders -> 0002_stage2_customers, Stage 3: pricing engine (price lists, customer prices, quotes) and orders/revisions
+INFO  [alembic.runtime.migration] Running downgrade 0002_stage2_customers -> 0001_stage1_core, Stage 2: customer groups, customers, locations, credit settings, personal access tokens
+INFO  [alembic.runtime.migration] Running downgrade 0001_stage1_core -> , Stage 1: tenants, auth/rbac, audit, jobs, idempotency, product catalog
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_stage1_core, Stage 1: tenants, auth/rbac, audit, jobs, idempotency, product catalog
+INFO  [alembic.runtime.migration] Running upgrade 0001_stage1_core -> 0002_stage2_customers, Stage 2: customer groups, customers, locations, credit settings, personal access tokens
+INFO  [alembic.runtime.migration] Running upgrade 0002_stage2_customers -> 0003_stage3_pricing_orders, Stage 3: pricing engine (price lists, customer prices, quotes) and orders/revisions
+INFO  [alembic.runtime.migration] Running upgrade 0003_stage3_pricing_orders -> 0004_stage5_production, Stage 5: production shifts, plans, order links, items, batches, and inventory movements
+INFO  [alembic.runtime.migration] Running upgrade 0004_stage5_production -> 0005_stage6_dispatch_delivery, Stage 6: vehicles, drivers, routes, route stops, dispatches, dispatch items, deliveries
+INFO  [alembic.runtime.migration] Running upgrade 0005_stage6_dispatch_delivery -> 0006_stage7_returns, Stage 7: returns and return_items
+INFO  [alembic.runtime.migration] Running upgrade 0006_stage7_returns -> 0007_stage8_financial_ledger, Stage 8: immutable financial_ledger (with PG immutability trigger), payments, allocations, cash custody
+INFO  [alembic.runtime.migration] Running upgrade 0007_stage8_financial_ledger -> 0008_stage9_notifications, Stage 9: notifications table for debt reminders and operational alerts
+INFO  [alembic.runtime.migration] Running upgrade 0008_stage9_notifications -> 0009_remediation, Remediation: complete ledger operations, credit allocations, snapshots and integrity
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+No new upgrade operations detected.
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0009_remediation (head)
+roundtrip_exit=0
+== backup/restore
 bash scripts/backup_db.sh /tmp/tandyropt_verify.dump
-Backup written: /tmp/tandyropt_verify.dump (  182181 bytes)
+Backup written: /tmp/tandyropt_verify.dump (  188195 bytes)
 docker compose exec -T tandyr-postgres psql -U tandyropt -d postgres -c "DROP DATABASE IF EXISTS tandyropt_restore_check;"
+NOTICE:  database "tandyropt_restore_check" does not exist, skipping
 DROP DATABASE
 bash scripts/restore_db.sh /tmp/tandyropt_verify.dump tandyropt_restore_check
 CREATE DATABASE
@@ -28,17 +76,6 @@ docker compose exec -T tandyr-postgres psql -U tandyropt -d tandyropt_restore_ch
 docker compose exec -T tandyr-postgres psql -U tandyropt -d postgres -c "DROP DATABASE IF EXISTS tandyropt_restore_check;"
 DROP DATABASE
 rm -f /tmp/tandyropt_verify.dump
-=== GIT LOG ===
-6cfe6a9 Stage 11: Docker Production Hardening, Backup/Restore Scripts & Verified PG Dump/Restore Roundtrip
-9e4ca4e Stage 10: Complete 16-Section Admin Panel, Owner Dashboard, All 10 Reports (XLSX/PDF/CSV), Staff & Audit UI
-159242c Stage 9: Accounts Receivable FIFO Aging, Credit Control Policies, WhatsApp Reminders & Notifications
-b69e7e9 Stage 8: Immutable Financial Ledger (PG Trigger), Payments, FIFO Allocations & 3-Stage Cash Custody
-d29b778 Stage 7: Returns Management, Price Snapshot Lock, Row-Locked Over-Return Guard & Non-Restocking Prior Returns
-705a4ee Stage 6: Vehicles, Drivers, Routes, Dispatch Stock Guards, Load Sheets & Mobile Driver Interface
-856d9ee Stage 5: Production Planning, Revision Diffs, Baker Batches, Shortage Allocation & Inventory Movements
-e84e0d8 Stage 4: Order Management, State Machine, Post-Cutoff Revisions, Missing Shops & XLSX/PDF Exports
-559ea89 stage-3: pricing engine, versioned quotes, customer order API, mobile-first /order UI, and /admin/pricing
-b83f5cd Audit & hardening: split CSRF cookies, stream size limits, zero Alembic drift, isolated test DB
-f50c406 stage-2: customer management, multi-location, csv/xlsx import with preview, and secure personal links
-126a821 stage-1: core backend, auth/rbac, tenant isolation, product catalog, han-nan seed, and nextjs admin ui
-2eff276 stage-0: environment gate, architecture, domain model, financial rules, and implementation plan
+backup_restore_exit=0
+ERROR: refusing to overwrite existing database 'tandyropt'. Set CONFIRM_RESTORE=tandyropt to proceed.
+unconfirmed_restore_exit=3

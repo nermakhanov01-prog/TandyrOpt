@@ -286,7 +286,7 @@ async def test_finance_service_complete_branch_coverage():
         p_exp = await create_payment(
             db, tenant_id=tid, actor_user_id=oid, actor_role=Role.OWNER.value,
             payload=PaymentCreateRequest(
-                customer_id=cid, method=PaymentMethod.CASH.value, amount=Decimal("300.00"),
+                customer_id=cid, method=PaymentMethod.CASH.value, amount=Decimal("300.00"), auto_confirm=True,
                 allocation_mode=AllocationMode.EXPLICIT.value,
                 explicit_allocations=[ExplicitAllocationInput(charge_ledger_entry_id=e_open_id, allocated_amount=Decimal("300.00"))],
             ),
@@ -355,6 +355,21 @@ async def test_finance_service_complete_branch_coverage():
         )
 
         # Driver cash collection + idempotent replay + cash handover with discrepancy
+        from app.domains.dispatch.models import DispatchItem
+        cc_order = Order(
+            tenant_id=tid, customer_id=cid, customer_location_id=loc_id,
+            order_number=f"ORD-{uuid.uuid4().hex[:6]}", status=OrderStatus.DISPATCHED.value,
+            payment_method="CASH", order_business_date=date.today(), production_date=date.today(),
+            delivery_date=date.today(), pricing_version="v1", subtotal_amount=Decimal("400.00"),
+            discount_amount=Decimal("0.00"), delivery_fee=Decimal("0.00"),
+            total_amount=Decimal("400.00"), currency="KZT",
+        )
+        cc_disp = Dispatch(tenant_id=tid, dispatch_number=f"DSP-{uuid.uuid4().hex[:6]}",
+                           delivery_date=date.today(), driver_id=drv_id, status="LOADED")
+        db.add_all([cc_order, cc_disp])
+        await db.flush()
+        db.add(DispatchItem(tenant_id=tid, dispatch_id=cc_disp.id, order_id=cc_order.id, stop_order=1))
+        await db.commit()
         cc_idem = f"cc-{uuid.uuid4().hex}"
         cc1 = await record_driver_cash_collection(
             db, tenant_id=tid, driver_id=drv_id, actor_user_id=oid, actor_role=Role.DRIVER.value,

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import ipaddress
+import re
 import time
 import uuid
 from collections import defaultdict, deque
+from functools import lru_cache
 
 import structlog
 from fastapi import Request
@@ -15,9 +18,49 @@ from app.core.config import get_settings
 logger = structlog.get_logger(__name__)
 
 
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+@lru_cache
+def _networks(spec: str) -> tuple:
+    return tuple(ipaddress.ip_network(c.strip(), strict=False) for c in spec.split(",") if c.strip())
+
+
+def _parse_ip(ip: str):
+    addr = ipaddress.ip_address(ip)
+    return getattr(addr, "ipv4_mapped", None) or addr
+
+
+def _trusted(ip: str, nets: tuple) -> bool:
+    try:
+        addr = _parse_ip(ip)
+    except ValueError:
+        return False
+    return any(addr in n for n in nets)
+
+
+def client_ip(request: Request) -> str:
+    peer = request.client.host if request.client else "unknown"
+    nets = _networks(get_settings().trusted_proxies)
+    forwarded = request.headers.get("x-forwarded-for")
+    if not forwarded or not _trusted(peer, nets):
+        return peer
+    hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+    for hop in reversed(hops):
+        try:
+            addr = str(_parse_ip(hop))
+        except ValueError:
+            return peer
+        if not _trusted(addr, nets):
+            return addr
+    return str(_parse_ip(hops[0])) if hops else peer
+
+
 class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        request_id = request.headers.get("x-request-id") or ""
+        if not _REQUEST_ID.match(request_id):
+            request_id = str(uuid.uuid4())
         request.state.request_id = request_id
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
@@ -116,6 +159,8 @@ class InMemoryRateLimitMiddleware(BaseHTTPMiddleware):
         stale_keys = [k for k, dq in self._buckets.items() if not dq or (now - dq[-1]) > 300.0]
         for k in stale_keys:
             del self._buckets[k]
+        while len(self._buckets) >= self.MAX_BUCKETS:
+            del self._buckets[next(iter(self._buckets))]
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         settings = get_settings()
@@ -126,21 +171,20 @@ class InMemoryRateLimitMiddleware(BaseHTTPMiddleware):
         limit: int | None = None
         window_seconds: float = 60.0
 
+        group = ""
         if path.startswith("/v1/customer/step-up"):
-            limit = settings.rate_limit_step_up_per_5min
-            window_seconds = 300.0
+            limit, window_seconds, group = settings.rate_limit_step_up_per_5min, 300.0, "step-up"
         elif path.startswith("/v1/customer/session"):
-            limit = settings.rate_limit_customer_token_per_min
-            window_seconds = 60.0
+            limit, group = settings.rate_limit_customer_token_per_min, "session"
         elif path.startswith("/v1/auth/login"):
-            limit = settings.rate_limit_auth_login_per_min
-            window_seconds = 60.0
+            limit, group = settings.rate_limit_auth_login_per_min, "login"
+        elif path.startswith("/v1/auth/refresh"):
+            limit, group = 60, "refresh"
 
         if limit is not None:
             now = time.monotonic()
             self._evict_if_needed(now)
-            client_ip = request.client.host if request.client else "unknown"
-            bucket_key = f"{client_ip}:{path}"
+            bucket_key = f"{client_ip(request)}:{group}"
             window_start = now - window_seconds
             dq = self._buckets[bucket_key]
             while dq and dq[0] < window_start:

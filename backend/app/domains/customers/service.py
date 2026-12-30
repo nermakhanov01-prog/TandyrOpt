@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.core.types import reject_nulls
 from app.core.security import (
     create_csrf_token,
     create_customer_jwt,
@@ -39,8 +40,20 @@ from app.domains.customers.schemas import (
     IssueAccessLinkResponse,
     normalize_phone,
 )
+from app.domains.dispatch.models import Route
 from app.domains.products.schemas import quantize_money
-from app.domains.tenants.models import Tenant
+from app.domains.tenants.models import Tenant, TenantSettings
+
+CREDIT_MANAGER_ROLES = {"OWNER", "ADMIN", "ACCOUNTANT"}
+
+
+async def _check_routes(db: AsyncSession, tenant_id: uuid.UUID, route_ids) -> None:
+    ids = {r for r in route_ids if r is not None}
+    if not ids:
+        return
+    found = set((await db.execute(select(Route.id).where(Route.tenant_id == tenant_id, Route.id.in_(ids)))).scalars())
+    if found != ids:
+        raise AppError("NOT_FOUND", status_code=404, detail="Route not found")
 
 
 async def _serialize_customer(db: AsyncSession, customer: Customer) -> CustomerResponse:
@@ -144,7 +157,28 @@ async def list_customers(
 
     stmt = stmt.order_by(Customer.shop_name.asc()).distinct()
     customers = list((await db.execute(stmt)).scalars().all())
-    return [await _serialize_customer(db, c) for c in customers]
+    tokens: dict[uuid.UUID, CustomerAccessToken] = {}
+    if customers:
+        for t in (
+            await db.execute(
+                select(CustomerAccessToken)
+                .where(
+                    CustomerAccessToken.tenant_id == tenant_id,
+                    CustomerAccessToken.customer_id.in_([c.id for c in customers]),
+                    CustomerAccessToken.revoked_at.is_(None),
+                )
+                .order_by(CustomerAccessToken.created_at.asc())
+            )
+        ).scalars():
+            tokens[t.customer_id] = t
+    out = []
+    for c in customers:
+        resp = CustomerResponse.model_validate(c)
+        resp.has_step_up_pin = bool(c.step_up_pin_hash)
+        tok = tokens.get(c.id)
+        resp.active_token = CustomerAccessTokenSummary.model_validate(tok) if tok else None
+        out.append(resp)
+    return out
 
 
 async def get_customer(
@@ -189,7 +223,18 @@ async def create_customer(
         if grp is None:
             raise AppError("NOT_FOUND", status_code=404, detail="Customer group not found.")
 
+    await _check_routes(db, tenant_id, [payload.default_route_id, *(loc.route_id for loc in payload.locations)])
     cs = payload.credit_settings
+    default_policy = (
+        await db.execute(select(TenantSettings.default_credit_policy).where(TenantSettings.tenant_id == tenant_id))
+    ).scalar_one_or_none() or "WARN_ONLY"
+    policy = cs.credit_policy.value if "credit_policy" in cs.model_fields_set else default_policy
+    if actor_role not in CREDIT_MANAGER_ROLES and (
+        cs.credit_limit > 0
+        or policy != default_policy
+        or cs.return_credit_policy.value != "APPROVAL_REQUIRED"
+    ):
+        raise AppError("FORBIDDEN", status_code=403, detail="Only managers can set credit terms")
     effective_term_days = cs.payment_term_days if cs.payment_term_days != 0 else payload.payment_term_days
 
     customer = Customer(
@@ -208,6 +253,7 @@ async def create_customer(
         preferred_delivery_time=payload.preferred_delivery_time,
         cooperation_start_date=payload.cooperation_start_date,
         comment=payload.comment,
+        locale=payload.locale,
         step_up_pin_hash=hash_password(payload.step_up_pin) if payload.step_up_pin else None,
     )
     db.add(customer)
@@ -236,7 +282,7 @@ async def create_customer(
             customer_id=customer.id,
             credit_limit=quantize_money(cs.credit_limit),
             payment_term_days=effective_term_days,
-            credit_policy=cs.credit_policy.value,
+            credit_policy=policy,
             returns_allowed=cs.returns_allowed,
             return_credit_policy=cs.return_credit_policy.value,
         )
@@ -268,11 +314,20 @@ async def update_customer(
     actor_role: str,
     request_id: str | None = None,
 ) -> CustomerResponse:
+    await db.execute(
+        select(Customer.id).where(Customer.tenant_id == tenant_id, Customer.id == customer_id).with_for_update()
+    )
     customer = await get_customer(db, tenant_id=tenant_id, customer_id=customer_id)
     updates = payload.model_dump(exclude_unset=True)
 
     credit_input = updates.pop("credit_settings", None)
     step_up_pin = updates.pop("step_up_pin", None)
+    reject_nulls(Customer, updates)
+    await _check_routes(db, tenant_id, [updates.get("default_route_id")])
+    if actor_role not in CREDIT_MANAGER_ROLES:
+        term_changed = "payment_term_days" in updates and updates["payment_term_days"] != customer.payment_term_days
+        if credit_input or term_changed:
+            raise AppError("FORBIDDEN", status_code=403, detail="Only managers can change credit terms")
 
     if "customer_group_id" in updates and updates["customer_group_id"] is not None:
         grp = (
@@ -301,21 +356,17 @@ async def update_customer(
     if step_up_pin is not None:
         customer.step_up_pin_hash = hash_password(step_up_pin)
 
-    if credit_input is not None and customer.credit_settings is not None:
-        customer.credit_settings.credit_limit = quantize_money(credit_input["credit_limit"])
-        customer.credit_settings.payment_term_days = credit_input["payment_term_days"]
-        customer.payment_term_days = credit_input["payment_term_days"]
-        customer.credit_settings.credit_policy = (
-            credit_input["credit_policy"].value
-            if hasattr(credit_input["credit_policy"], "value")
-            else credit_input["credit_policy"]
-        )
-        customer.credit_settings.returns_allowed = credit_input["returns_allowed"]
-        customer.credit_settings.return_credit_policy = (
-            credit_input["return_credit_policy"].value
-            if hasattr(credit_input["return_credit_policy"], "value")
-            else credit_input["return_credit_policy"]
-        )
+    credit_after: dict[str, str] = {}
+    if credit_input and customer.credit_settings is not None:
+        cs_row = customer.credit_settings
+        for key, value in credit_input.items():
+            value = value.value if hasattr(value, "value") else value
+            if key == "credit_limit":
+                value = quantize_money(value)
+            before[f"credit.{key}"] = str(getattr(cs_row, key))
+            setattr(cs_row, key, value)
+            credit_after[f"credit.{key}"] = str(value)
+        customer.payment_term_days = cs_row.payment_term_days
     elif "payment_term_days" in updates and customer.credit_settings is not None:
         customer.credit_settings.payment_term_days = customer.payment_term_days
 
@@ -329,7 +380,7 @@ async def update_customer(
         entity_type="customer",
         entity_id=customer.id,
         before_state=before,
-        after_state={k: str(v) for k, v in updates.items()},
+        after_state={**{k: str(v) for k, v in updates.items()}, **credit_after},
         request_id=request_id,
     )
     await db.commit()
@@ -347,6 +398,7 @@ async def add_customer_location(
     request_id: str | None = None,
 ) -> CustomerLocation:
     customer = await get_customer(db, tenant_id=tenant_id, customer_id=customer_id)
+    await _check_routes(db, tenant_id, [payload.route_id])
     if payload.is_primary:
         for existing in customer.locations:
             existing.is_primary = False
@@ -406,7 +458,8 @@ async def update_customer_location(
     if loc is None:
         raise AppError("NOT_FOUND", status_code=404)
 
-    updates = payload.model_dump(exclude_unset=True)
+    updates = reject_nulls(CustomerLocation, payload.model_dump(exclude_unset=True))
+    await _check_routes(db, tenant_id, [updates.get("route_id")])
     if updates.get("is_primary") is True:
         siblings = (
             await db.execute(

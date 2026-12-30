@@ -6,11 +6,13 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.types import NonNegativeMoney, NonNegativeQty
+
 
 class VehicleCreate(BaseModel):
     plate_number: str = Field(min_length=2, max_length=32)
     model: str = Field(min_length=2, max_length=120)
-    capacity_kg: Decimal | None = Field(default=None, ge=0)
+    capacity_kg: NonNegativeMoney | None = None
 
 
 class VehicleResponse(BaseModel):
@@ -29,6 +31,14 @@ class DriverCreate(BaseModel):
     vehicle_id: uuid.UUID | None = None
 
 
+class DriverUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    phone: str | None = Field(default=None, min_length=6, max_length=32)
+    user_id: uuid.UUID | None = None
+    vehicle_id: uuid.UUID | None = None
+    is_active: bool | None = None
+
+
 class DriverResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
@@ -41,7 +51,7 @@ class DriverResponse(BaseModel):
 
 class RouteStopInput(BaseModel):
     customer_location_id: uuid.UUID
-    stop_order: int = Field(ge=1)
+    stop_order: int = Field(ge=1, le=10000)
 
 
 class RouteCreate(BaseModel):
@@ -49,7 +59,7 @@ class RouteCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     default_driver_id: uuid.UUID | None = None
     default_vehicle_id: uuid.UUID | None = None
-    stops: list[RouteStopInput] = Field(default_factory=list)
+    stops: list[RouteStopInput] = Field(default_factory=list, max_length=500)
 
 
 class RouteStopResponse(BaseModel):
@@ -72,10 +82,10 @@ class RouteResponse(BaseModel):
 
 class DispatchCreate(BaseModel):
     delivery_date: date
-    driver_id: uuid.UUID
+    driver_id: uuid.UUID | None = None
     route_id: uuid.UUID | None = None
     vehicle_id: uuid.UUID | None = None
-    order_ids: list[uuid.UUID] = Field(min_length=1)
+    order_ids: list[uuid.UUID] = Field(min_length=1, max_length=300)
 
 
 class DispatchOrderSummary(BaseModel):
@@ -91,6 +101,12 @@ class DispatchOrderSummary(BaseModel):
     total_amount: Decimal
     delivery_id: uuid.UUID | None = None
     delivery_status: str | None = None
+    delivered_total: Decimal | None = None
+    payment_method: str = ""
+    preferred_delivery_time: str | None = None
+    comment: str | None = None
+    latitude: Decimal | None = None
+    longitude: Decimal | None = None
     items: list[dict]
 
 
@@ -110,7 +126,7 @@ class DispatchResponse(BaseModel):
 
 class DeliveryItemInput(BaseModel):
     order_item_id: uuid.UUID
-    delivered_qty: Decimal = Field(ge=0)
+    delivered_qty: NonNegativeQty
 
 
 class DeliveryConfirmRequest(BaseModel):
@@ -118,7 +134,7 @@ class DeliveryConfirmRequest(BaseModel):
     order_id: uuid.UUID
     status: str
     comment: str | None = Field(default=None, max_length=1000)
-    items: list[DeliveryItemInput] = Field(default_factory=list)
+    items: list[DeliveryItemInput] = Field(default_factory=list, max_length=200)
 
 
 class DeliveryItemResponse(BaseModel):
@@ -130,6 +146,8 @@ class DeliveryItemResponse(BaseModel):
     delivered_qty: Decimal
     unit_price_snapshot: Decimal
     line_total: Decimal
+    product_name: str | None = None
+    returnable_qty: Decimal | None = None
 
 
 class DeliveryResponse(BaseModel):
@@ -145,4 +163,8 @@ class DeliveryResponse(BaseModel):
     delivered_total: Decimal
     comment: str | None
     confirmed_at: datetime
+    order_number: str | None = None
+    customer_id: uuid.UUID | None = None
+    shop_name: str | None = None
+    delivery_date: date | None = None
     items: list[DeliveryItemResponse] = []

@@ -3,7 +3,8 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, Edit2, Plus, Search, X } from "lucide-react";
-import { ApiClientError, apiFetch, formatMoneyKzt } from "@/lib/api";
+import { Feedback } from "@/components/ui";
+import { apiFetch, errorMessage, formatMoneyKzt } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import type { AuthenticatedUser, Product, ProductCategory, ProductUnit } from "@/types/api";
 
@@ -58,7 +59,7 @@ export function ProductCatalogManager() {
     queryFn: () => apiFetch<ProductCategory[]>("/v1/admin/product-categories"),
   });
 
-  const { data: products = [], isLoading } = useQuery({
+  const { data: products = [], isLoading, error: loadError } = useQuery({
     queryKey: ["products", selectedCategoryId, search, includeArchived],
     queryFn: () => {
       const params = new URLSearchParams();
@@ -106,12 +107,13 @@ export function ProductCatalogManager() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["api"] });
       setModalOpen(false);
       setEditingProduct(null);
       setFormError(null);
     },
     onError: (err) => {
-      setFormError(err instanceof ApiClientError ? err.message : "Save failed");
+      setFormError(errorMessage(err));
     },
   });
 
@@ -123,6 +125,7 @@ export function ProductCatalogManager() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["api"] });
     },
   });
 
@@ -152,8 +155,10 @@ export function ProductCatalogManager() {
     setModalOpen(true);
   };
 
+  const pageError = loadError ?? archiveMutation.error;
   return (
     <div className="space-y-6">
+      {pageError && <Feedback error={errorMessage(pageError)} />}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-extrabold text-espresso-950">{t("products.title")}</h1>

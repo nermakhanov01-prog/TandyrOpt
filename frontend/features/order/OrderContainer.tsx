@@ -2,7 +2,9 @@
 
 import React, { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiClientError, apiFetch } from "@/lib/api";
+import { Badge, Btn, Feedback, useLabel } from "@/components/ui";
+import { ApiClientError, apiFetch, errorMessage, fmtQty, newIdempotencyKey } from "@/lib/api";
+import { CustomerStatement } from "./CustomerStatement";
 import { useLocale } from "@/lib/i18n";
 import type {
   CustomerCatalogResponse,
@@ -34,16 +36,18 @@ import {
 } from "./orderState";
 
 export function OrderContainer({ session }: { session: CustomerSession }) {
-  const { t, locale } = useLocale();
+  const { t, l, locale } = useLocale();
+  const label = useLabel();
   const queryClient = useQueryClient();
   const [viewMode, setViewMode] = useState<"new" | "history">("new");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [state, dispatch] = useReducer(orderReducer, undefined, createInitialOrderState);
   const hydratedRef = useRef(false);
-  const idempotencyKeyRef = useRef<string | null>(null);
+  const idempotencyKeyRef = useRef<{ key: string; sig: string } | null>(null);
+  const submittingRef = useRef(false);
 
-  const { data: catalog, isLoading: catalogLoading } = useQuery({
+  const { data: catalog, isLoading: catalogLoading, error: catalogError } = useQuery({
     queryKey: ["customer", "catalog", session.customer_id],
     queryFn: () => apiFetch<CustomerCatalogResponse>("/v1/customer/catalog"),
   });
@@ -66,18 +70,20 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
     const defaultDate = catalog.available_delivery_dates[0] ?? catalog.earliest_delivery_date;
     const defaultPay = session.allowed_payment_methods[0] ?? "CASH";
     const draft = loadOrderDraft(session.customer_id);
-    if (draft?.items && Object.keys(draft.items).length > 0) {
-      dispatch({
-        type: "APPLY_REPEAT_ORDER",
-        items: draft.items,
-        deliveryAddressId: draft.deliveryAddressId || primaryLoc?.id,
-        paymentMethod: draft.paymentMethod || defaultPay,
-      });
-      if (draft.deliveryDate && catalog.available_delivery_dates.includes(draft.deliveryDate)) {
-        dispatch({ type: "SET_DELIVERY_DATE", deliveryDate: draft.deliveryDate });
-      }
-      if (draft.comment) {
-        dispatch({ type: "SET_COMMENT", comment: draft.comment });
+    if (draft?.items) {
+      const known = new Set(catalog.products.map((p) => p.id));
+      const items = Object.fromEntries(Object.entries(draft.items).filter(([id]) => known.has(id)));
+      if (Object.keys(items).length > 0) {
+        dispatch({
+          type: "RESTORE_DRAFT",
+          draft: {
+            items,
+            comment: draft.comment,
+            deliveryDate: catalog.available_delivery_dates.includes(draft.deliveryDate ?? "") ? draft.deliveryDate : "",
+            deliveryAddressId: session.locations.some((x) => x.id === draft.deliveryAddressId) ? draft.deliveryAddressId : "",
+            paymentMethod: session.allowed_payment_methods.includes(draft.paymentMethod ?? "") ? draft.paymentMethod : "",
+          },
+        });
       }
     }
     dispatch({
@@ -90,7 +96,7 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
 
   // Persist draft in sessionStorage (preserving state across RU/KK locale switch and refresh)
   useEffect(() => {
-    if (!hydratedRef.current || state.status === "success") return;
+    if (!hydratedRef.current || state.status === "success" || state.editingOrderId) return;
     saveOrderDraft(session.customer_id, state);
   }, [session.customer_id, state]);
 
@@ -115,12 +121,12 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
         });
         dispatch({ type: "QUOTE_SUCCESS", seq, quote });
       } catch (err) {
-        const msg = err instanceof ApiClientError ? err.message : "Ошибка расчёта";
+        const msg = err instanceof ApiClientError ? errorMessage(err) : l("Ошибка расчёта", "Есептеу қатесі");
         dispatch({ type: "QUOTE_ERROR", seq, message: msg });
       }
     }, 220);
     return () => clearTimeout(timer);
-  }, [itemEntries, state.quoteRequestSeq]);
+  }, [itemEntries, state.quoteRequestSeq, l]);
 
   const handleRepeatOrder = (prev: PreviousOrderResponse) => {
     const nextItems: Record<string, string> = {};
@@ -132,34 +138,48 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
     dispatch({
       type: "APPLY_REPEAT_ORDER",
       items: nextItems,
-      deliveryAddressId: prev.customer_location_id ?? undefined,
-      paymentMethod: prev.payment_method ?? undefined,
+      deliveryAddressId: session.locations.some((x) => x.id === prev.customer_location_id) ? prev.customer_location_id ?? undefined : undefined,
+      paymentMethod: prev.payment_method && session.allowed_payment_methods.includes(prev.payment_method) ? prev.payment_method : undefined,
     });
   };
 
   const handleSubmitOrder = async () => {
-    if (!state.quote || itemEntries.length === 0 || state.status === "submitting") return;
+    if (!state.quote || itemEntries.length === 0 || submittingRef.current) return;
+    submittingRef.current = true;
     dispatch({ type: "SUBMIT_START" });
-    if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current =
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const payload = {
+      customer_location_id: state.deliveryAddressId,
+      delivery_date: state.deliveryDate,
+      payment_method: state.paymentMethod,
+      comment: state.comment.trim() || null,
+      items: itemEntries,
+    };
+    const sig = JSON.stringify(payload);
+    if (idempotencyKeyRef.current?.sig !== sig) {
+      idempotencyKeyRef.current = { key: newIdempotencyKey(), sig };
     }
     try {
-      const created = await apiFetch<CustomerOrder>("/v1/customer/orders", {
-        method: "POST",
-        headers: { "Idempotency-Key": idempotencyKeyRef.current },
-        body: JSON.stringify({
-          customer_location_id: state.deliveryAddressId,
-          delivery_date: state.deliveryDate,
-          payment_method: state.paymentMethod,
-          comment: state.comment.trim() || null,
-          quote_id: state.quote.id,
-          source: state.source,
-          items: itemEntries,
-        }),
-      });
+      const orig = orders.find((o) => o.id === state.editingOrderId);
+      const sameItems =
+        !!orig &&
+        orig.items.length === itemEntries.length &&
+        orig.items.every((i) => Number(state.items[i.product_id]) === Number(i.ordered_qty));
+      const created = state.editingOrderId
+        ? await apiFetch<CustomerOrder>(`/v1/customer/orders/${state.editingOrderId}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              ...payload,
+              customer_location_id: orig?.customer_location_id === payload.customer_location_id ? null : payload.customer_location_id,
+              comment: payload.comment ?? "",
+              items: sameItems ? null : itemEntries,
+              quote_id: sameItems ? null : state.quote.id,
+            }),
+          })
+        : await apiFetch<CustomerOrder>("/v1/customer/orders", {
+            method: "POST",
+            headers: { "Idempotency-Key": idempotencyKeyRef.current.key },
+            body: JSON.stringify({ ...payload, quote_id: state.quote.id, source: state.source }),
+          });
       idempotencyKeyRef.current = null;
       clearOrderDraft(session.customer_id);
       dispatch({ type: "SUBMIT_SUCCESS", order: created });
@@ -176,10 +196,28 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
         queryClient.invalidateQueries({ queryKey: ["customer", "catalog"] });
         return;
       }
-      idempotencyKeyRef.current = null;
-      const msg = err instanceof ApiClientError ? err.message : "Не удалось отправить заказ";
+      // Keep the idempotency key when the outcome is unknown, so a retry cannot duplicate the order.
+      if (err instanceof ApiClientError && err.status < 500) idempotencyKeyRef.current = null;
+      const msg =
+        err instanceof ApiClientError
+          ? err.code === "CREDIT_LIMIT_EXCEEDED"
+            ? l("Превышен кредитный лимит. Свяжитесь с менеджером.", "Несие лимиті асып кетті. Менеджерге хабарласыңыз.")
+            : errorMessage(err)
+          : l("Нет связи. Повторите отправку.", "Байланыс жоқ. Қайта жіберіңіз.");
       dispatch({ type: "SUBMIT_ERROR", message: msg });
+    } finally {
+      submittingRef.current = false;
     }
+  };
+
+  const resetOrder = () => {
+    const primaryLoc = session.locations.find((x) => x.is_primary) ?? session.locations[0];
+    dispatch({
+      type: "RESET_FOR_NEW_ORDER",
+      deliveryDate: catalog?.available_delivery_dates[0] ?? "",
+      deliveryAddressId: primaryLoc?.id ?? "",
+      paymentMethod: session.allowed_payment_methods[0] ?? "CASH",
+    });
   };
 
   const selectedLocation = session.locations.find((l) => l.id === state.deliveryAddressId);
@@ -202,6 +240,7 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
       <main className="mx-auto max-w-3xl space-y-4 px-4 py-5">
         {viewMode === "history" ? (
           <section className="space-y-3">
+            <CustomerStatement verified={session.step_up_verified} />
             <h1 className="text-xl font-extrabold text-espresso-950">{t("order.myOrders")}</h1>
             {orders.length === 0 ? (
               <div className="rounded-2xl border border-cream-300 bg-cream-50 p-6 text-center text-sm text-espresso-700">
@@ -220,16 +259,14 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
                       </div>
                       <div className="text-xs text-espresso-700">
                         {t("order.deliveryDate")}: {formatShortDate(ord.delivery_date, locale)} ·{" "}
-                        {ord.payment_method}
+                        {label(ord.payment_method)}
                       </div>
                     </div>
                     <div className="text-right">
                       <div className="text-base font-extrabold text-amberbrand-700">
                         {formatMoney(ord.total_amount)}
                       </div>
-                      <span className="inline-block rounded-full bg-cream-200 px-2.5 py-0.5 text-[11px] font-bold text-espresso-800">
-                        {ord.status}
-                      </span>
+                      <Badge s={ord.status} />
                     </div>
                   </div>
                   <div className="mt-3 space-y-1 border-t border-cream-200 pt-2 text-xs text-espresso-800">
@@ -239,12 +276,17 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
                           {locale === "kk"
                             ? it.product_name_kk_snapshot
                             : it.product_name_ru_snapshot}{" "}
-                          × {it.ordered_qty} {t(`units.${it.unit_snapshot}`)}
+                          × {fmtQty(it.ordered_qty)} {t(`units.${it.unit_snapshot}`)}
                         </span>
                         <span className="font-semibold">{formatMoney(it.line_total)}</span>
                       </div>
                     ))}
                   </div>
+                  {ord.can_customer_edit && (
+                    <Btn variant="secondary" className="mt-3" onClick={() => { dispatch({ type: "START_EDIT", order: ord }); setViewMode("new"); }}>
+                      {t("common.edit")}
+                    </Btn>
+                  )}
                 </div>
               ))
             )}
@@ -253,22 +295,22 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
           <OrderSuccess
             order={state.submittedOrder}
             onViewOrders={() => setViewMode("history")}
-            onNewOrder={() => {
-              const primaryLoc = session.locations.find((l) => l.is_primary) ?? session.locations[0];
-              dispatch({
-                type: "RESET_FOR_NEW_ORDER",
-                deliveryDate: catalog?.available_delivery_dates[0] ?? "",
-                deliveryAddressId: primaryLoc?.id ?? "",
-                paymentMethod: session.allowed_payment_methods[0] ?? "CASH",
-              });
-            }}
+            onNewOrder={resetOrder}
           />
+        ) : catalogError && !catalog ? (
+          <Feedback error={errorMessage(catalogError)} />
         ) : catalogLoading || !catalog ? (
           <div className="rounded-2xl border border-cream-300 bg-cream-50 p-8 text-center text-sm text-espresso-700">
             {t("common.loading")}
           </div>
         ) : (
           <>
+            {state.editingOrderId && (
+              <div className="flex items-center justify-between gap-2 rounded-2xl bg-amber-100 px-4 py-3 text-sm font-semibold">
+                <span>{l("Изменение заказа", "Тапсырысты өзгерту")} {orders.find((o) => o.id === state.editingOrderId)?.order_number}</span>
+                <button type="button" className="underline" onClick={resetOrder}>{t("common.cancel")}</button>
+              </div>
+            )}
             <OrderProgress
               activeStep={state.activeStep}
               canGoStep2={itemEntries.length > 0}
@@ -283,7 +325,7 @@ export function OrderContainer({ session }: { session: CustomerSession }) {
 
             {state.activeStep === 1 && (
               <>
-                <RepeatOrderButton previousOrder={previousOrder} onRepeat={handleRepeatOrder} />
+                {!state.editingOrderId && <RepeatOrderButton previousOrder={previousOrder} onRepeat={handleRepeatOrder} />}
                 <ProductCatalog
                   categories={catalog.categories}
                   products={catalog.products}

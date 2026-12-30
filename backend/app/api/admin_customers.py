@@ -112,7 +112,7 @@ async def update_customer(
     customer_id: uuid.UUID,
     payload: CustomerUpdate,
     request: Request,
-    principal: RequestPrincipal = Depends(require_roles(*WRITE_CUSTOMER_ROLES)),
+    principal: RequestPrincipal = Depends(require_roles(*WRITE_CUSTOMER_ROLES, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> CustomerResponse:
     return await customer_service.update_customer(

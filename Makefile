@@ -1,4 +1,4 @@
-.PHONY: up down build logs migrate seed seed-han-nan test-backend test-unit backup restore verify-backup-restore
+.PHONY: e2e test-frontend load-test test lint bootstrap-tenant up down build logs migrate seed seed-han-nan test-backend test-unit backup restore verify-backup-restore
 
 up:
 	docker compose up -d --build
@@ -17,8 +17,27 @@ seed: seed-han-nan
 seed-han-nan:
 	docker compose exec -T tandyr-backend python -m seeds.han_nan_seed
 
+test: test-backend
+
+lint:
+	docker compose exec -T tandyr-backend ruff check --no-cache app tests
+
+bootstrap-tenant:
+	docker compose exec tandyr-backend python -m seeds.bootstrap_tenant --slug "$(SLUG)" --name "$(NAME)" --email "$(EMAIL)"
+
+TEST_ENV = -e ENVIRONMENT=test -e COVERAGE_FILE=/tmp/.coverage -e DATABASE_URL=postgresql+asyncpg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt_test -e DATABASE_SYNC_URL=postgresql+psycopg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt_test
+
 test-unit:
-	docker compose exec -T tandyr-backend pytest tests/unit -v
+	docker compose exec -T $(TEST_ENV) tandyr-backend pytest tests/unit -v
+
+e2e:
+	bash scripts/run_e2e.sh
+
+test-frontend:
+	docker run --rm -v "$(CURDIR)/frontend:/src:ro" -w /work node:22-alpine sh -c 'tar -C /src --exclude=node_modules --exclude=.next -cf - . | tar -xf - && npm ci --no-audit --no-fund && npm run typecheck && npm run lint && npm test'
+
+load-test:
+	docker compose exec -T $(TEST_ENV) tandyr-backend python -m tests.load.run_load_test
 
 test-backend:
 	printf "SELECT 'CREATE DATABASE tandyropt_test OWNER tandyropt' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'tandyropt_test')\\\\gexec\n" | docker compose exec -T tandyr-postgres psql -U tandyropt -d postgres

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import AppError
+from app.core.types import reject_nulls
 from app.domains.audit.service import record_audit_event
 from app.domains.tenants.models import Tenant, TenantSettings
 from app.domains.tenants.schemas import TenantSettingsResponse, TenantSettingsUpdate
@@ -35,6 +36,7 @@ async def get_tenant_settings(db: AsyncSession, tenant_id: uuid.UUID) -> TenantS
         default_delivery_fee=s.default_delivery_fee,
         free_delivery_threshold=s.free_delivery_threshold,
         allow_operator_post_cutoff_edit=s.allow_operator_post_cutoff_edit,
+        auto_confirm_cashier_cash=s.auto_confirm_cashier_cash,
         default_locale=s.default_locale,  # type: ignore[arg-type]
         brand_theme=s.brand_theme,
     )
@@ -54,11 +56,11 @@ async def update_tenant_settings(
     if settings_row is None:
         raise AppError("NOT_FOUND", status_code=404)
 
-    updates = payload.model_dump(exclude_unset=True)
+    updates = reject_nulls(TenantSettings, payload.model_dump(exclude_unset=True))
     if "timezone" in updates and updates["timezone"] is not None:
         try:
             ZoneInfo(updates["timezone"])
-        except ZoneInfoNotFoundError as exc:
+        except (ZoneInfoNotFoundError, ValueError) as exc:
             raise AppError(
                 "VALIDATION_ERROR",
                 status_code=422,

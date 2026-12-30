@@ -4,7 +4,21 @@ Multi-tenant Mini-SaaS platform for automating wholesale bakeries and food produ
 
 ## Project Status
 
-- **Stage 0 (Environment Gate, Architecture, Domain Model, Financial Rules & Implementation Plan):** Complete — awaiting Environment Gate directory confirmation before Stage 1 resource-heavy builds.
+- All 13 stages are implemented and the post-review remediation is applied. See [audit/final/EXECUTIVE_SUMMARY.md](audit/final/EXECUTIVE_SUMMARY.md) for the current status and open findings.
+
+## Usage
+
+```bash
+make up                 # build and start; migrations run automatically
+make seed               # demo HAN-NAN data (development only)
+make test               # backend tests on tandyropt_test
+make test-frontend      # typecheck, lint and unit tests
+make e2e                # Playwright business cycle on an isolated stack
+make load-test          # load profile on tandyropt_test
+make bootstrap-tenant SLUG=my-bakery NAME="My Bakery" EMAIL=owner@example.kz
+```
+
+Production: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build` behind a TLS reverse proxy that sets `X-Forwarded-For`.
 
 ## Documentation
 

@@ -174,7 +174,7 @@ async def test_dispatch_stock_guard_double_assign_driver_scope_partial_delivery_
         },
     )
     assert over_disp.status_code == 422
-    assert over_disp.json()["code"] == "INSUFFICIENT_STOCK"
+    assert over_disp.json()["code"] == "INVALID_ORDER_STATUS_FOR_DISPATCH"
 
     # 2. Produce 50 good units and complete plan -> order READY
     plan = (

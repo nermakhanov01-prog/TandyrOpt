@@ -1,18 +1,26 @@
-# TandyrOpt v1.0 — Security Audit Report
+# TandyrOpt v1.0 — Security Report
 
-## 1. Authentication & Session Security
-- **Password Hashing:** Argon2id (`argon2-cffi`) verified via `test_argon2_jwt_and_csrf_roundtrip`.
-- **Dual-Mode Auth:** Local HS256 JWT in `HttpOnly; SameSite=Lax` cookies AND external RS256 JWKS verification (`test_external_auth_service_rs256_jwks_verification`).
-- **Split CSRF Protection:** Separate CSRF cookies (`tandyr_staff_csrf` and `tandyr_cust_csrf`) validated on all state-changing endpoints (`POST/PUT/PATCH/DELETE`), including logout (`test_hardening_dual_csrf_corrupt_xlsx_phone_validation_and_logout_csrf`, `test_neg_14_revoked_link_and_invalid_csrf_rejected`).
-- **Personal Access Links:** 32-byte CSPRNG tokens stored only as peppered HMAC-SHA256 hashes (`TOKEN_PEPPER`). Live revocation immediately invalidates access (`401/403`), verified in `test_neg_14`.
-- **Rate Limiting & Body Cap:** Sliding-window brute-force rate limiter (`test_customer_tenant_isolation_and_bruteforce_rate_limit`) and streamed request body size cap returning `413`.
+## Authentication and sessions
+- Argon2id password hashing; HttpOnly SameSite=Lax cookies; separate CSRF tokens for staff and customers.
+- Staff sessions refresh automatically; logout and password changes bump `session_version`, revoking issued tokens.
+- Customer links are stored as peppered HMAC-SHA256 hashes and can be revoked. The customer statement requires a PIN step-up.
 
-## 2. Authorization & Tenant Isolation
-- **7-Role RBAC:** `OWNER`, `ADMIN`, `OPERATOR`, `BAKER`, `DRIVER`, `ACCOUNTANT`, `CUSTOMER`.
-- **Driver Scope:** Drivers can strictly view and confirm only dispatches/orders assigned to their own `driver_id`; cross-driver confirmation returns `403` (`test_neg_09_cross_driver_delivery_forbidden_403`).
-- **Post-Cutoff Protection:** Operators cannot edit orders past cutoff when `allow_operator_post_cutoff_edit=False` (`test_neg_06_post_cutoff_operator_edit_forbidden_403`).
-- **Defense-in-Depth Tenant Isolation:** Enforced both in FastAPI dependencies (`test_neg_01`) and at PostgreSQL schema level via composite foreign keys (`test_neg_02`).
+## Authorization
+- Seven roles. ADMIN cannot create or modify OWNER, ADMIN or ACCOUNTANT accounts.
+- Financial confirmation is limited to OWNER and ACCOUNTANT.
+- Cost prices are visible only to OWNER, ADMIN and ACCOUNTANT; reports are limited to the same roles.
+- Drivers see only their own dispatches.
+- Tenant isolation is enforced in queries and by composite foreign keys.
 
-## 3. Infrastructure & Container Hardening (`docker-compose.prod.yml`)
-- **Non-Root Containers:** Backend runs as UID `1001` (`tandyr`), frontend runs as non-root `nextjs`.
-- **Production Overlay:** PostgreSQL host port mapping removed (`ports: !reset []`), `read_only: true` root filesystems with `/tmp` tmpfs on backend/frontend, `security_opt: ["no-new-privileges:true"]`, fail-fast secret validation (`test_production_fail_fast_rejects_insecure_config`), and PII/token scrubber in structured logs (`test_log_pii_scrubber_masks_secrets_and_order_tokens`).
+## Input and output
+- Money and quantity bounds, request id validation, and mapping of database integrity and data errors to 409/422.
+- CSV and XLSX cells that look like formulas are escaped.
+
+## Infrastructure
+- `docker-compose.prod.yml` hides PostgreSQL, binds backend and frontend to 127.0.0.1, uses a read-only filesystem and the runtime image without test dependencies.
+- Demo seed refuses to run in production.
+
+## Remaining risks
+- Rate limiting relies on a trusted reverse proxy and is per process (SEC-01).
+- Dependency advisories in bundled PostCSS and Zod 3 (SEC-02), see `evidence/npm_audit.json`.
+- No external penetration test was performed.

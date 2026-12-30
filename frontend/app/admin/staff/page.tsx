@@ -1,131 +1,71 @@
 "use client";
 
 import React, { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Shield } from "lucide-react";
-import { ApiClientError, apiFetch } from "@/lib/api";
+import { Btn, Card, Feedback, Field, Modal, Page, QueryState, Table, inputCls, useAction, useApi, useMe } from "@/components/ui";
+import { useLocale } from "@/lib/i18n";
+import type { Staff } from "@/types/ops";
 
-interface StaffRow {
-  user_id: string;
-  email: string;
-  full_name: string;
-  role: string;
-  is_active: boolean;
-}
+const ROLES: Record<string, [string, string]> = {
+  OWNER: ["Владелец", "Иесі"], ADMIN: ["Администратор", "Әкімші"], OPERATOR: ["Оператор", "Оператор"],
+  BAKER: ["Пекарь", "Наубайшы"], DRIVER: ["Водитель", "Жүргізуші"], ACCOUNTANT: ["Бухгалтер", "Бухгалтер"],
+};
 
-export default function AdminStaffPage() {
-  const qc = useQueryClient();
-  const [email, setEmail] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState("OPERATOR");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const { data: staff = [] } = useQuery({
-    queryKey: ["admin", "staff"],
-    queryFn: () => apiFetch<StaffRow[]>("/v1/admin/staff"),
-  });
-
-  const createStaff = useMutation({
-    mutationFn: () =>
-      apiFetch("/v1/admin/staff", {
-        method: "POST",
-        body: JSON.stringify({ email, full_name: fullName, password, role }),
-      }),
-    onSuccess: () => {
-      setEmail("");
-      setFullName("");
-      setPassword("");
-      setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["admin", "staff"] });
-    },
-    onError: (e) => setErrorMsg(e instanceof ApiClientError ? e.message : "Ошибка создания"),
-  });
-
+export default function StaffPage() {
+  const { l, t } = useLocale();
+  const me = useMe().data!;
+  const q = useApi<Staff[]>("/v1/admin/staff");
+  const [edit, setEdit] = useState<Staff | "new" | null>(null);
+  const allowed = Object.keys(ROLES).filter((r) => me.role === "OWNER" || ["OPERATOR", "BAKER", "DRIVER"].includes(r));
   return (
-    <div className="space-y-5">
-      <h1 className="flex items-center gap-2 text-2xl font-extrabold text-espresso-950">
-        <Shield className="h-6 w-6 text-amberbrand-600" /> Персонал и роли (RBAC)
-      </h1>
-      {errorMsg && (
-        <div className="rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
-          {errorMsg}
-        </div>
-      )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          createStaff.mutate();
-        }}
-        className="grid gap-3 rounded-2xl border border-cream-300 bg-white p-4 shadow-sm sm:grid-cols-5"
-      >
-        <input
-          required
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="rounded-xl border border-cream-300 px-3 py-2 text-sm"
-        />
-        <input
-          required
-          placeholder="ФИО"
-          value={fullName}
-          onChange={(e) => setFullName(e.target.value)}
-          className="rounded-xl border border-cream-300 px-3 py-2 text-sm"
-        />
-        <input
-          required
-          type="password"
-          minLength={8}
-          placeholder="Пароль (8+)"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="rounded-xl border border-cream-300 px-3 py-2 text-sm"
-        />
-        <select
-          value={role}
-          onChange={(e) => setRole(e.target.value)}
-          className="rounded-xl border border-cream-300 px-3 py-2 text-sm"
-        >
-          {["OWNER", "ADMIN", "OPERATOR", "BAKER", "DRIVER", "ACCOUNTANT"].map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-1 rounded-xl bg-amberbrand-500 px-4 py-2 text-sm font-bold text-white"
-        >
-          <Plus className="h-4 w-4" /> Добавить
-        </button>
-      </form>
-
-      <div className="overflow-x-auto rounded-2xl border border-cream-300 bg-white shadow-sm">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-cream-300 bg-cream-50 text-xs font-bold uppercase text-espresso-700">
-            <tr>
-              <th className="px-4 py-3">ФИО</th>
-              <th className="px-4 py-3">Email</th>
-              <th className="px-4 py-3">Роль</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-cream-200">
-            {staff.map((s) => (
+    <Page title={t("nav.staff")} actions={<Btn onClick={() => setEdit("new")}>{l("Добавить сотрудника", "Қызметкер қосу")}</Btn>}>
+      <Card>
+        <QueryState q={q} />
+        {!!q.data?.length && (
+          <Table head={[l("Имя", "Аты"), "Email", l("Роль", "Рөлі"), l("Статус", "Күйі"), ""]}>
+            {q.data.map((s) => (
               <tr key={s.user_id}>
-                <td className="px-4 py-3 font-bold text-espresso-950">{s.full_name}</td>
-                <td className="px-4 py-3 text-xs">{s.email}</td>
-                <td className="px-4 py-3">
-                  <span className="rounded-full bg-cream-200 px-2.5 py-0.5 text-xs font-bold">
-                    {s.role}
-                  </span>
-                </td>
+                <td>{s.full_name}</td><td>{s.email}</td><td>{ROLES[s.role] ? l(...ROLES[s.role]!) : s.role}</td>
+                <td>{s.is_active ? t("common.active") : l("Отключён", "Өшірілген")}</td>
+                <td>{allowed.includes(s.role) && <Btn variant="secondary" onClick={() => setEdit(s)}>{t("common.edit")}</Btn>}</td>
               </tr>
             ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+          </Table>
+        )}
+      </Card>
+      {edit && <StaffForm staff={edit === "new" ? null : edit} roles={allowed} self={edit !== "new" && edit.user_id === me.user_id} onClose={() => setEdit(null)} />}
+    </Page>
+  );
+}
+
+function StaffForm({ staff, roles, self, onClose }: { staff: Staff | null; roles: string[]; self: boolean; onClose: () => void }) {
+  const { l, t } = useLocale();
+  const act = useAction();
+  const [f, setF] = useState({ email: staff?.email ?? "", full_name: staff?.full_name ?? "", role: staff?.role ?? "OPERATOR", password: "", is_active: staff?.is_active ?? true });
+  return (
+    <Modal title={staff?.full_name ?? l("Новый сотрудник", "Жаңа қызметкер")} onClose={onClose}>
+      <form className="space-y-3" onSubmit={async (e) => {
+        e.preventDefault();
+        let r;
+        if (staff) {
+          const body: Record<string, unknown> = {};
+          if (f.full_name !== staff.full_name) body.full_name = f.full_name;
+          if (f.role !== staff.role) body.role = f.role;
+          if (f.is_active !== staff.is_active) body.is_active = f.is_active;
+          if (f.password) body.password = f.password;
+          r = await act.run(`/v1/admin/staff/${staff.user_id}`, body, { method: "PATCH" });
+        } else {
+          r = await act.run("/v1/admin/staff", { email: f.email, full_name: f.full_name, role: f.role, password: f.password });
+        }
+        if (r) onClose();
+      }}>
+        <Field label={l("Имя", "Аты")}><input required minLength={2} className={inputCls} value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></Field>
+        <Field label="Email"><input required type="email" disabled={!!staff} className={inputCls} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+        <Field label={l("Роль", "Рөлі")}><select disabled={self} className={inputCls} value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{roles.map((r) => <option key={r} value={r}>{l(...ROLES[r]!)}</option>)}</select></Field>
+        <Field label={staff ? l("Новый пароль", "Жаңа құпиясөз") : l("Пароль", "Құпиясөз")}><input required={!staff} type="password" autoComplete="new-password" minLength={8} className={inputCls} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+        {staff && !self && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />{t("common.active")}</label>}
+        <Feedback error={act.error} />
+        <Btn type="submit" disabled={act.busy}>{t("common.save")}</Btn>
+      </form>
+    </Modal>
   );
 }

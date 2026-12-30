@@ -93,6 +93,7 @@ def test_production_fail_fast_rejects_insecure_config() -> None:
         debug=False,
         cookie_secure=True,
         cors_origins="https://tandyropt.kz",
+        app_public_url="https://tandyropt.kz",
         secret_key=strong,
         token_pepper=strong + "p",
         csrf_secret=strong + "c",

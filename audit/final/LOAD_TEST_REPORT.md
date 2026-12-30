@@ -1,27 +1,48 @@
 # TandyrOpt v1.0 — Load Test Report
 
-**Test Script:** `backend/tests/load/run_load_test.py`  
-**Raw Evidence:** `audit/final/evidence/load_test_results.json`  
-**Target Database:** Isolated `tandyropt_test` (PostgreSQL 16.6, `mem_limit: 512m`)  
-**Workload:**
-- Seeded high-volume tenant: **50 wholesale shops**, **10 products**, **200 historical `financial_ledger` rows** (seed time: `3.29s`).
-- Concurrent Burst: **50 simultaneous buyers** (`asyncio.gather`) executing `POST /v1/customer/session` -> `POST /v1/customer/quotes` -> `POST /v1/customer/orders` -> immediate duplicate replay with identical `Idempotency-Key` (**200 buyer requests** in `7.287s`).
-- Concurrent Admin Reads: **20 simultaneous requests** across `/v1/admin/dashboard` (10) and `/v1/admin/debts/aging` (10).
+**Script:** `backend/tests/load/run_load_test.py` (`make load-test`)  
+**Evidence:** `evidence/load_test_results.json`  
+**Environment:** isolated `tandyropt_test`, uvicorn 2 workers in a 512 MB container, PostgreSQL 16.6 in 512 MB.
 
-## Measured Results
+## Profile
+- 100 customers, 50 products, 10 drivers
+- 365 days of history: 36500 orders and 41600 ledger entries
+- Two waves of 50 concurrent buyers, 10000 units for the day
+- Full day cycle: confirm, produce, dispatch, deliver, collect cash, confirm payments
 
-| Metric | Measured Value | Target | Status |
-|---|---|---|---|
-| Concurrent Buyers | 50 | >= 50 | PASS |
-| Total Buyer Requests | 200 | 200 | PASS |
-| Buyer Throughput | **27.45 req/s** | — | MEASURED |
-| Error Count / Rate | **0 / 0.0%** | 0% | PASS |
-| Quote Latency (p50 / p95 / p99) | **1573.5 ms / 2065.4 ms / 2081.6 ms** | — | MEASURED |
-| Order Submit Latency (p50 / p95 / p99) | **1799.2 ms / 2522.8 ms / 2806.1 ms** | — | MEASURED |
-| Idempotent Replay Latency (p50 / p95 / p99) | **657.9 ms / 1464.3 ms / 1496.0 ms** | — | MEASURED |
-| Admin Dashboard & AR Aging (p50 / p95 / p99) | **1340.5 ms / 1365.2 ms / 1365.5 ms** | — | MEASURED |
-| Expected vs Actual Unique Orders | **50 / 50 (0 duplicates)** | 0 duplicates | PASS |
-| Ledger Customers Checked / Mismatches | **50 / 0 mismatches** | 0 mismatches | PASS |
+## Results
+973 requests, 0 errors.
 
-## Capacity Observation
-All 50 concurrent buyer sessions + duplicate idempotency bursts completed with **0 errors, 0 duplicate orders, and 0 financial balance discrepancies** inside a constrained single-worker `512 MB` container (`pool_size=10`). Latency scales inversely with `pool_size` and worker count; for >100 simultaneous shops, deploying 2–4 Uvicorn workers with `pool_size=20` or PgBouncer is recommended.
+| Operation | n | p50 ms | p95 ms | p99 ms |
+|---|---|---|---|---|
+| customer_session | 100 | 593.1 | 1612.6 | 2117.9 |
+| catalog | 100 | 243.0 | 510.8 | 593.1 |
+| quote | 100 | 336.8 | 634.4 | 716.4 |
+| order_create | 100 | 699.4 | 1336.6 | 1419.3 |
+| order_replay | 100 | 141.1 | 471.1 | 563.9 |
+| order_confirm | 100 | 146.4 | 217.9 | 247.5 |
+| plan_generate | 1 | 146.2 | 146.2 | 146.2 |
+| batch | 50 | 13.5 | 21.0 | 25.0 |
+| plan_complete | 1 | 47.4 | 47.4 | 47.4 |
+| dispatch_create | 10 | 328.3 | 804.9 | 804.9 |
+| delivery_confirm | 100 | 318.0 | 477.0 | 541.9 |
+| cash_collect | 100 | 81.0 | 254.1 | 298.7 |
+| payments_list | 1 | 10.9 | 10.9 | 10.9 |
+| payment_confirm | 100 | 250.9 | 870.3 | 1301.5 |
+| dashboard | 4 | 1891.3 | 2018.6 | 2018.6 |
+| ar_aging | 4 | 1897.2 | 2010.7 | 2010.7 |
+| orders_list | 1 | 32.7 | 32.7 | 32.7 |
+| report_year_orders | 1 | 230.1 | 230.1 | 230.1 |
+
+## Integrity
+| Check | Value |
+|---|---|
+| expected_orders | 100 |
+| created_orders | 100 |
+| delivered_orders | 100 |
+| confirmed_payments | 100 |
+| ledger_tail_mismatches | 0 |
+
+## Observations
+- Dashboard and AR aging are the slowest reads because aging walks the ledger history of indebted customers.
+- Rate limiting is disabled in the test environment.

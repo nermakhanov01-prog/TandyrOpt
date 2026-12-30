@@ -43,7 +43,7 @@ async def authenticate_staff_local(
     if tenant_slug:
         membership_stmt = membership_stmt.where(Tenant.slug == tenant_slug)
 
-    row = (await db.execute(membership_stmt)).first()
+    row = (await db.execute(membership_stmt.order_by(Tenant.slug))).first()
     if row is None:
         raise AppError("MEMBERSHIP_NOT_FOUND", status_code=403)
 
@@ -53,6 +53,7 @@ async def authenticate_staff_local(
         tenant_id=str(tenant.id),
         role=membership.role,
         email=user.email,
+        session_version=user.session_version,
     )
     csrf_token = create_csrf_token(str(user.id))
 

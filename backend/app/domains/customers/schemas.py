@@ -4,9 +4,11 @@ import re
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
+from app.core.types import MAX_MONEY
 from app.domains.customers.models import CreditPolicy, PaymentType, ReturnCreditPolicy
 from app.domains.products.schemas import quantize_money
 
@@ -76,7 +78,7 @@ class CustomerLocationResponse(BaseModel):
 
 
 class CustomerCreditSettingsInput(BaseModel):
-    credit_limit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"))
+    credit_limit: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0"), le=MAX_MONEY)
     payment_term_days: int = Field(default=0, ge=0, le=365)
     credit_policy: CreditPolicy = CreditPolicy.WARN_ONLY
     returns_allowed: bool = True
@@ -109,23 +111,24 @@ class CustomerCreate(BaseModel):
     customer_group_id: uuid.UUID | None = None
     payment_type: PaymentType = PaymentType.CASH
     allowed_payment_methods: list[str] = Field(
-        default_factory=lambda: ["CASH", "BANK_TRANSFER", "QR"]
+        default_factory=lambda: ["CASH", "BANK_TRANSFER", "QR"], min_length=1, max_length=10
     )
+    locale: Literal["ru", "kk"] | None = None
     payment_term_days: int = Field(default=0, ge=0, le=365)
     default_route_id: uuid.UUID | None = None
     preferred_delivery_time: str | None = Field(default=None, max_length=64)
     cooperation_start_date: date | None = None
-    comment: str | None = None
+    comment: str | None = Field(default=None, max_length=2000)
     step_up_pin: str | None = Field(default=None, pattern=r"^\d{4,6}$")
     credit_settings: CustomerCreditSettingsInput = Field(
         default_factory=CustomerCreditSettingsInput
     )
-    locations: list[CustomerLocationCreate] = Field(min_length=1)
+    locations: list[CustomerLocationCreate] = Field(min_length=1, max_length=50)
 
     @field_validator("phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
-        if len(normalize_phone(v)) < 10:
+        if not 10 <= len(normalize_phone(v)) <= 24:
             raise ValueError("Phone number must contain at least 10 digits.")
         return v.strip()
 
@@ -138,13 +141,14 @@ class CustomerUpdate(BaseModel):
     whatsapp: str | None = Field(default=None, max_length=32)
     customer_group_id: uuid.UUID | None = None
     payment_type: PaymentType | None = None
-    allowed_payment_methods: list[str] | None = None
+    allowed_payment_methods: list[str] | None = Field(default=None, min_length=1, max_length=10)
+    locale: Literal["ru", "kk"] | None = None
     payment_term_days: int | None = Field(default=None, ge=0, le=365)
     default_route_id: uuid.UUID | None = None
     preferred_delivery_time: str | None = Field(default=None, max_length=64)
     is_active: bool | None = None
     cooperation_start_date: date | None = None
-    comment: str | None = None
+    comment: str | None = Field(default=None, max_length=2000)
     step_up_pin: str | None = Field(default=None, pattern=r"^\d{4,6}$")
     credit_settings: CustomerCreditSettingsInput | None = None
 
@@ -153,7 +157,7 @@ class CustomerUpdate(BaseModel):
     def validate_optional_phone(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        if len(normalize_phone(v)) < 10:
+        if not 10 <= len(normalize_phone(v)) <= 24:
             raise ValueError("Phone number must contain at least 10 digits.")
         return v.strip()
 
@@ -191,6 +195,7 @@ class CustomerResponse(BaseModel):
     cooperation_start_date: date | None
     comment: str | None
     has_step_up_pin: bool = False
+    locale: str | None = None
     locations: list[CustomerLocationResponse] = []
     credit_settings: CustomerCreditSettingsResponse | None = None
     active_token: CustomerAccessTokenSummary | None = None
@@ -255,7 +260,7 @@ class ImportPreviewResponse(BaseModel):
 
 
 class ImportCommitRequest(BaseModel):
-    rows: list[ImportRowPreview]
+    rows: list[ImportRowPreview] = Field(max_length=5000)
     skip_duplicates: bool = True
 
 

@@ -20,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -34,6 +34,9 @@ class LedgerOperationType(StrEnum):
     MANUAL_ADJUSTMENT_DEBIT = "MANUAL_ADJUSTMENT_DEBIT"
     MANUAL_ADJUSTMENT_CREDIT = "MANUAL_ADJUSTMENT_CREDIT"
     PENALTY = "PENALTY"
+    DISCOUNT_CREDIT = "DISCOUNT_CREDIT"
+    REFUND = "REFUND"
+    ADJUSTMENT = "ADJUSTMENT"
     REVERSAL = "REVERSAL"
 
 
@@ -47,6 +50,7 @@ class PaymentMethod(StrEnum):
 class PaymentStatus(StrEnum):
     PENDING = "PENDING"
     CONFIRMED = "CONFIRMED"
+    REJECTED = "REJECTED"
     REVERSED = "REVERSED"
 
 
@@ -59,6 +63,7 @@ class CashCollectionStatus(StrEnum):
     WITH_DRIVER = "WITH_DRIVER"
     HANDED_OVER = "HANDED_OVER"
     DISCREPANCY = "DISCREPANCY"
+    CANCELLED = "CANCELLED"
 
 
 class Payment(Base):
@@ -83,7 +88,7 @@ class Payment(Base):
             name="payments_valid_method",
         ),
         CheckConstraint(
-            "status IN ('PENDING', 'CONFIRMED', 'REVERSED')",
+            "status IN ('PENDING', 'CONFIRMED', 'REJECTED', 'REVERSED')",
             name="payments_valid_status",
         ),
         CheckConstraint("amount > 0", name="payments_pos_amount"),
@@ -114,6 +119,8 @@ class Payment(Base):
     reference_code: Mapped[str | None] = mapped_column(String(128), nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    explicit_allocations: Mapped[list | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -172,7 +179,7 @@ class FinancialLedgerEntry(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "operation_type IN ('OPENING_BALANCE','DELIVERY_CHARGE','RETURN_CREDIT','PAYMENT','MANUAL_ADJUSTMENT_DEBIT','MANUAL_ADJUSTMENT_CREDIT','PENALTY','REVERSAL')",
+            "operation_type IN ('OPENING_BALANCE','DELIVERY_CHARGE','RETURN_CREDIT','PAYMENT','MANUAL_ADJUSTMENT_DEBIT','MANUAL_ADJUSTMENT_CREDIT','PENALTY','DISCOUNT_CREDIT','REFUND','ADJUSTMENT','REVERSAL')",
             name="ledger_valid_op_type",
         ),
         CheckConstraint("amount_signed <> 0", name="ledger_non_zero_amount"),
@@ -262,6 +269,13 @@ class PaymentAllocation(Base):
             name="fk_payment_allocs_tenant_charge",
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "credit_ledger_entry_id"],
+            ["financial_ledger.tenant_id", "financial_ledger.id"],
+            name="fk_payment_allocs_tenant_credit",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_payment_allocs_tenant_credit", "tenant_id", "credit_ledger_entry_id"),
         CheckConstraint("allocated_amount > 0", name="payment_allocs_pos_amount"),
         CheckConstraint(
             "allocation_mode IN ('FIFO', 'EXPLICIT')",
@@ -279,7 +293,8 @@ class PaymentAllocation(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
     )
-    payment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    credit_ledger_entry_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     charge_ledger_entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     allocated_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     allocation_mode: Mapped[str] = mapped_column(
@@ -368,7 +383,7 @@ class CashCollection(Base):
         ),
         CheckConstraint("amount > 0", name="cash_collections_pos_amount"),
         CheckConstraint(
-            "status IN ('WITH_DRIVER', 'HANDED_OVER', 'DISCREPANCY')",
+            "status IN ('WITH_DRIVER', 'HANDED_OVER', 'DISCREPANCY', 'CANCELLED')",
             name="cash_collections_valid_status",
         ),
         Index("ix_cash_collections_tenant_driver_status", "tenant_id", "driver_id", "status"),

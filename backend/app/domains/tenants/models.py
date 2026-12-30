@@ -13,6 +13,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Time,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -72,6 +73,9 @@ class TenantSettings(Base):
     free_delivery_threshold: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     allow_operator_post_cutoff_edit: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
+    )
+    auto_confirm_cashier_cash: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     default_locale: Mapped[str] = mapped_column(String(5), nullable=False, default="ru")
     brand_theme: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

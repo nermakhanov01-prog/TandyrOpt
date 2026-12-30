@@ -188,6 +188,13 @@ async def test_financial_ledger_immutability_trigger_full_lifecycle_cash_custody
         },
     )
     assert cc.status_code == 201, cc.text
+    # Driver cash stays PENDING until finance confirms it
+    bal_pending = (await api_client.get(f"/v1/admin/customers/{cust['id']}/balance")).json()
+    assert Decimal(bal_pending["balance"]) == Decimal("7000.00")
+    confirmed = await api_client.post(
+        f"/v1/admin/payments/{cc.json()['payment_id']}/confirm", headers={"X-CSRF-Token": csrf}
+    )
+    assert confirmed.status_code == 200, confirmed.text
     bal3 = (await api_client.get(f"/v1/admin/customers/{cust['id']}/balance")).json()
     assert Decimal(bal3["balance"]) == Decimal("2000.00")
     ledger_count_before_handover = bal3["entry_count"]

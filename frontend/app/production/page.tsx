@@ -1,9 +1,14 @@
+"use client";
+
+import { StaffShell } from "@/components/layout/StaffShell";
 import { ProductionManager } from "@/features/production/ProductionManager";
+import { useLocale } from "@/lib/i18n";
 
 export default function BakerProductionWorkspacePage() {
+  const { t } = useLocale();
   return (
-    <main className="mx-auto min-h-screen max-w-5xl bg-cream-100 px-4 py-6">
+    <StaffShell roles={["BAKER", "OWNER", "ADMIN"]} title={t("nav.production")}>
       <ProductionManager bakerMode />
-    </main>
+    </StaffShell>
   );
 }

@@ -1,84 +1,677 @@
 {
-  "baseUrl": "http://tandyr-frontend:3000",
-  "timestamp": "2026-12-27T21:30:13.534Z",
-  "checks": [
+  "baseUrl": "http://tandyr-e2e-frontend:3000",
+  "timestamp": "2026-12-28T11:37:28.829Z",
+  "steps": [
     {
-      "name": "owner_login_and_dashboard",
+      "n": 1,
+      "name": "setup: manager creates customer with route and credit limit",
       "status": "PASS",
-      "url": "http://tandyr-frontend:3000/admin/products"
+      "ms": 958,
+      "detail": {
+        "customer": "E2E Магазин 849182"
+      }
     },
     {
-      "name": "admin_route__admin_orders",
+      "n": 2,
+      "name": "personal link opens customer portal",
       "status": "PASS",
-      "overflow": false
+      "ms": 853
     },
     {
-      "name": "admin_route__admin_customers",
+      "n": 3,
+      "name": "setup: customer places a first order",
       "status": "PASS",
-      "overflow": false
+      "ms": 533
     },
     {
-      "name": "admin_route__admin_production",
+      "n": 4,
+      "name": "customer repeats previous order",
       "status": "PASS",
-      "overflow": false
+      "ms": 32
     },
     {
-      "name": "admin_route__admin_payments",
+      "n": 5,
+      "name": "customer edits quantity and submits",
       "status": "PASS",
-      "overflow": false
+      "ms": 536,
+      "detail": {
+        "order": "HN-20261228-719F58",
+        "total": "5400.00"
+      }
     },
     {
-      "name": "admin_route__admin_debts",
+      "n": 6,
+      "name": "customer edits the submitted order from history",
       "status": "PASS",
-      "overflow": false
+      "ms": 564,
+      "detail": {
+        "qty": 40,
+        "total": "7200.00",
+        "delivery_date": "2026-12-29"
+      }
     },
     {
-      "name": "admin_route__admin_reports",
+      "n": 7,
+      "name": "manager confirms order",
       "status": "PASS",
-      "overflow": false
+      "ms": 967
     },
     {
-      "name": "admin_route__admin_staff",
+      "n": 8,
+      "name": "production plan is generated",
       "status": "PASS",
-      "overflow": false
+      "ms": 772
     },
     {
-      "name": "admin_route__admin_audit",
+      "n": 9,
+      "name": "baker records output and completes shift",
       "status": "PASS",
-      "overflow": false
+      "ms": 417
     },
     {
-      "name": "customer_mobile_order_320px",
+      "n": 10,
+      "name": "dispatch is created for the route",
       "status": "PASS",
-      "overflow": false,
-      "shop": "Гастроном «Алтын Нан»"
+      "ms": 793,
+      "detail": {
+        "dispatch": "DSP-261229-C7B5D2"
+      }
     },
     {
-      "name": "customer_tablet_order_768px",
+      "n": 11,
+      "name": "driver delivers while offline and the queue syncs",
       "status": "PASS",
-      "overflow": false
+      "ms": 261,
+      "detail": {
+        "charged": "7200.00"
+      }
     },
     {
-      "name": "admin_dashboard_tablet_768px",
+      "n": 12,
+      "name": "driver collects partial cash payment",
       "status": "PASS",
-      "overflow": false
+      "ms": 165,
+      "detail": {
+        "payment": "PAY-261228-492E6D07",
+        "amount": "3600.00"
+      }
+    },
+    {
+      "n": 13,
+      "name": "accountant confirms payment and receives cash",
+      "status": "PASS",
+      "ms": 928
+    },
+    {
+      "n": 14,
+      "name": "debt is recalculated",
+      "status": "PASS",
+      "ms": 614,
+      "detail": {
+        "debt": "3600.00"
+      }
+    },
+    {
+      "n": 15,
+      "name": "return is registered and approved",
+      "status": "PASS",
+      "ms": 911,
+      "detail": {
+        "return": "RET-261228-2FB1D6",
+        "credit": "180.00",
+        "debt": "3420.00"
+      }
+    },
+    {
+      "n": 16,
+      "name": "ledger adjustment and reversal",
+      "status": "PASS",
+      "ms": 918
+    },
+    {
+      "n": 17,
+      "name": "customer sees statement behind PIN",
+      "status": "PASS",
+      "ms": 774
+    },
+    {
+      "n": 18,
+      "name": "daily report and exports",
+      "status": "PASS",
+      "ms": 1440
+    },
+    {
+      "n": 19,
+      "name": "manual multi-line order and settings save",
+      "status": "PASS",
+      "ms": 1763
+    },
+    {
+      "n": 20,
+      "name": "role-based navigation and locale persistence",
+      "status": "PASS",
+      "ms": 13465
+    },
+    {
+      "n": 21,
+      "name": "responsive layouts 320px–1440px",
+      "status": "PASS",
+      "ms": 12257,
+      "detail": {
+        "checked": 95
+      }
+    },
+    {
+      "n": 22,
+      "name": "no page errors or unexpected HTTP failures",
+      "status": "PASS",
+      "ms": 0
+    }
+  ],
+  "viewports": [
+    {
+      "route": "/admin",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/orders",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/orders",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/orders",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/orders",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/orders",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/customers",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/customers",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/customers",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/customers",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/customers",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/products",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/products",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/products",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/products",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/products",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/pricing",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/pricing",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/pricing",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/pricing",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/pricing",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/production",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/production",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/production",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/production",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/production",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/dispatches",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/dispatches",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/dispatches",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/dispatches",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/dispatches",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/routes",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/routes",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/routes",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/routes",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/routes",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/drivers",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/drivers",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/drivers",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/drivers",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/drivers",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/returns",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/returns",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/returns",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/returns",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/returns",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/payments",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/payments",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/payments",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/payments",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/payments",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/debts",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/debts",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/debts",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/debts",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/debts",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/reports",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/reports",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/reports",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/reports",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/reports",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/staff",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/staff",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/staff",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/staff",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/staff",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/settings",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/settings",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/settings",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/settings",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/settings",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/audit",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/audit",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/audit",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/audit",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/admin/audit",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/order",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/order",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/order",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/order",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/order",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/driver",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/driver",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/driver",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/driver",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/driver",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "route": "/production",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "route": "/production",
+      "width": 375,
+      "overflow": 0
+    },
+    {
+      "route": "/production",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "route": "/production",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "route": "/production",
+      "width": 1440,
+      "overflow": 0
     }
   ],
   "consoleErrors": [
     {
-      "url": "http://tandyr-frontend:3000/login",
-      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      "who": "driver",
+      "url": "http://tandyr-e2e-frontend:3000/driver",
+      "text": "Failed to load resource: net::ERR_INTERNET_DISCONNECTED"
     }
   ],
   "pageErrors": [],
+  "httpErrors": [],
   "screenshots": [
-    "01_admin_dashboard_1440.png",
-    "02_admin_orders_1440.png",
-    "03_admin_customers_1440.png",
-    "04_admin_production_1440.png",
-    "05_admin_debts_1440.png",
-    "06_admin_reports_1440.png",
-    "07_customer_order_320px.png",
-    "08_customer_order_768px.png"
-  ]
+    "01_customer_portal.png",
+    "02_customer_order_success.png",
+    "03_manager_order.png",
+    "04_production_plan.png",
+    "05_baker_workspace.png",
+    "06_dispatch.png",
+    "07_driver_offline_queue.png",
+    "08_driver_cash.png",
+    "09_payments.png",
+    "10_debts.png",
+    "11_returns.png",
+    "12_ledger.png",
+    "13_customer_statement.png",
+    "14_daily_report.png",
+    "15_dashboard.png",
+    "16_admin_320.png",
+    "17_customer_320.png"
+  ],
+  "status": "PASS"
 }

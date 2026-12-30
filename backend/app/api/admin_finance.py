@@ -13,6 +13,7 @@ from app.domains.auth.models import Role
 from app.domains.dispatch.service import get_driver_for_user
 from app.domains.finance.models import (
     CashCollection,
+    CashCollectionStatus,
     CashHandover,
     FinancialLedgerEntry,
     Payment,
@@ -36,6 +37,7 @@ from app.domains.finance.service import (
     get_customer_balance,
     record_cash_handover,
     record_driver_cash_collection,
+    reject_payment,
     reverse_ledger_entry,
 )
 
@@ -82,7 +84,8 @@ async def get_customer_balance_ep(
 )
 async def manual_adjustment_ep(
     payload: ManualAdjustmentRequest,
-    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> LedgerEntryResponse:
     entry = await create_manual_adjustment(
@@ -91,6 +94,7 @@ async def manual_adjustment_ep(
         actor_user_id=principal.actor_id,
         actor_role=principal.role.value,
         payload=payload,
+        idempotency_key=idempotency_key,
     )
     return LedgerEntryResponse.model_validate(entry)
 
@@ -99,7 +103,7 @@ async def manual_adjustment_ep(
 async def reverse_entry_ep(
     entry_id: uuid.UUID,
     payload: ReverseEntryRequest,
-    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> LedgerEntryResponse:
     rev = await reverse_ledger_entry(
@@ -116,6 +120,9 @@ async def reverse_entry_ep(
 @router.get("/payments", response_model=list[PaymentResponse])
 async def list_payments_ep(
     customer_id: uuid.UUID | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     principal: RequestPrincipal = Depends(
         require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT, Role.OPERATOR)
     ),
@@ -124,14 +131,16 @@ async def list_payments_ep(
     stmt = select(Payment).where(Payment.tenant_id == principal.tenant_id)
     if customer_id is not None:
         stmt = stmt.where(Payment.customer_id == customer_id)
-    rows = (await db.execute(stmt.order_by(Payment.created_at.desc()))).scalars().all()
+    if status_filter:
+        stmt = stmt.where(Payment.status == status_filter)
+    rows = (await db.execute(stmt.order_by(Payment.created_at.desc()).limit(limit).offset(offset))).scalars().all()
     return [PaymentResponse.model_validate(r) for r in rows]
 
 
 @router.post("/payments", response_model=PaymentResponse, status_code=status.HTTP_201_CREATED)
 async def create_payment_ep(
     payload: PaymentCreateRequest,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128),
     principal: RequestPrincipal = Depends(
         require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT, Role.OPERATOR)
     ),
@@ -151,7 +160,7 @@ async def create_payment_ep(
 @router.post("/payments/{payment_id}/confirm", response_model=PaymentResponse)
 async def confirm_payment_ep(
     payment_id: uuid.UUID,
-    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> PaymentResponse:
     pay = await confirm_payment(
@@ -162,6 +171,36 @@ async def confirm_payment_ep(
         actor_role=principal.role.value,
     )
     return PaymentResponse.model_validate(pay)
+
+
+@router.post("/payments/{payment_id}/reject", response_model=PaymentResponse)
+async def reject_payment_ep(
+    payment_id: uuid.UUID,
+    payload: ReverseEntryRequest,
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ACCOUNTANT)),
+    db: AsyncSession = Depends(get_db),
+) -> PaymentResponse:
+    pay = await reject_payment(
+        db,
+        tenant_id=principal.tenant_id,
+        payment_id=payment_id,
+        actor_user_id=principal.actor_id,
+        actor_role=principal.role.value,
+        reason=payload.reason,
+    )
+    return PaymentResponse.model_validate(pay)
+
+
+async def _collections(db: AsyncSession, stmt, limit: int) -> list[CashCollectionResponse]:
+    """Recent collections plus every unsettled one, so held-cash totals are never truncated."""
+    recent = (await db.execute(stmt.order_by(CashCollection.collected_at.desc()).limit(limit))).scalars().all()
+    rows = list(recent)
+    if len(recent) == limit:
+        seen = {r.id for r in recent}
+        held = (await db.execute(stmt.where(CashCollection.status == CashCollectionStatus.WITH_DRIVER.value))).scalars()
+        rows += [r for r in held if r.id not in seen]
+        rows.sort(key=lambda r: r.collected_at, reverse=True)
+    return [CashCollectionResponse.model_validate(r) for r in rows]
 
 
 @router.get("/cash-collections", response_model=list[CashCollectionResponse])
@@ -175,8 +214,7 @@ async def list_cash_collections_ep(
     stmt = select(CashCollection).where(CashCollection.tenant_id == principal.tenant_id)
     if driver_id is not None:
         stmt = stmt.where(CashCollection.driver_id == driver_id)
-    rows = (await db.execute(stmt.order_by(CashCollection.collected_at.desc()))).scalars().all()
-    return [CashCollectionResponse.model_validate(r) for r in rows]
+    return await _collections(db, stmt, 500)
 
 
 @router.post(
@@ -186,7 +224,7 @@ async def list_cash_collections_ep(
 )
 async def driver_collect_cash_ep(
     payload: DriverCashCollectRequest,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128),
     principal: RequestPrincipal = Depends(
         require_roles(Role.DRIVER, Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)
     ),
@@ -216,14 +254,14 @@ async def driver_collect_cash_ep(
 
 @router.get("/cash-handovers", response_model=list[CashHandoverResponse])
 async def list_cash_handovers_ep(
-    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> list[CashHandoverResponse]:
     rows = (
         await db.execute(
             select(CashHandover)
             .where(CashHandover.tenant_id == principal.tenant_id)
-            .order_by(CashHandover.handed_over_at.desc())
+            .order_by(CashHandover.handed_over_at.desc()).limit(500)
         )
     ).scalars().all()
     return [CashHandoverResponse.model_validate(r) for r in rows]
@@ -236,7 +274,7 @@ async def list_cash_handovers_ep(
 )
 async def create_cash_handover_ep(
     payload: CashHandoverRequest,
-    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> CashHandoverResponse:
     ho = await record_cash_handover(
@@ -247,3 +285,13 @@ async def create_cash_handover_ep(
         payload=payload,
     )
     return CashHandoverResponse.model_validate(ho)
+
+
+@router.get("/my-cash-collections", response_model=list[CashCollectionResponse])
+async def my_cash_collections_ep(
+    principal: RequestPrincipal = Depends(require_roles(Role.DRIVER)),
+    db: AsyncSession = Depends(get_db),
+) -> list[CashCollectionResponse]:
+    drv = await get_driver_for_user(db, tenant_id=principal.tenant_id, user_id=principal.actor_id)
+    stmt = select(CashCollection).where(CashCollection.tenant_id == principal.tenant_id, CashCollection.driver_id == drv.id)
+    return await _collections(db, stmt, 200)

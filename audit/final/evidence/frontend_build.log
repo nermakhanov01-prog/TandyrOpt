@@ -1,0 +1,142 @@
+ Image tandyropt-tandyr-frontend Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 1.58kB done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from frontend.Dockerfile
+#2 transferring dockerfile: 989B done
+#2 DONE 0.0s
+
+#3 resolve image config for docker-image://docker.io/docker/dockerfile:1.7
+#3 DONE 0.3s
+
+#4 docker-image://docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+#4 resolve docker.io/docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e done
+#4 CACHED
+
+#5 [internal] load metadata for docker.io/library/node:22-alpine
+#5 ...
+
+#6 [auth] library/node:pull token for registry-1.docker.io
+#6 DONE 0.0s
+
+#5 [internal] load metadata for docker.io/library/node:22-alpine
+#5 DONE 1.1s
+
+#7 [internal] load .dockerignore
+#7 transferring context: 99B done
+#7 DONE 0.0s
+
+#8 [builder 1/5] FROM docker.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
+#8 resolve docker.io/library/node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 done
+#8 DONE 0.0s
+
+#9 [internal] load build context
+#9 transferring context: 310.33kB 0.0s done
+#9 DONE 0.1s
+
+#10 [deps 4/4] RUN npm ci --no-audit --no-fund
+#10 CACHED
+
+#11 [builder 2/5] WORKDIR /app
+#11 CACHED
+
+#12 [deps 3/4] COPY package.json package-lock.json ./
+#12 CACHED
+
+#13 [builder 3/5] COPY --from=deps /app/node_modules ./node_modules
+#13 CACHED
+
+#14 [builder 4/5] COPY . .
+#14 DONE 0.0s
+
+#15 [builder 5/5] RUN npm run typecheck && npm run build
+#15 0.340 
+#15 0.340 > tandyropt-frontend@1.0.0 typecheck
+#15 0.340 > tsc --noEmit
+#15 0.340 
+#15 1.518 npm notice
+#15 1.518 npm notice New major version of npm available! 10.9.9 -> 12.2.3
+#15 1.518 npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+#15 1.518 npm notice To update run: npm install -g npm@12.2.3
+#15 1.518 npm notice
+#15 1.609 
+#15 1.609 > tandyropt-frontend@1.0.0 build
+#15 1.609 > next build
+#15 1.609 
+#15 2.220    ▲ Next.js 15.5.31
+#15 2.220    - Experiments (use with caution):
+#15 2.220      · cpus: 2
+#15 2.220 
+#15 2.236    Creating an optimized production build ...
+#15 8.784  ✓ Compiled successfully in 5.1s
+#15 8.787    Linting and checking validity of types ...
+#15 11.97    Collecting page data ...
+#15 12.80    Generating static pages (0/25) ...
+#15 13.18    Generating static pages (6/25) 
+#15 13.24    Generating static pages (12/25) 
+#15 13.29    Generating static pages (18/25) 
+#15 13.29  ✓ Generating static pages (25/25)
+#15 13.71    Finalizing page optimization ...
+#15 13.71    Collecting build traces ...
+#15 23.14 
+#15 23.14 Route (app)                                 Size  First Load JS
+#15 23.14 ┌ ○ /                                    7.75 kB         114 kB
+#15 23.14 ├ ○ /_not-found                            991 B         104 kB
+#15 23.14 ├ ○ /admin                                1.4 kB         126 kB
+#15 23.14 ├ ○ /admin/audit                         1.22 kB         123 kB
+#15 23.14 ├ ○ /admin/customers                     5.78 kB         127 kB
+#15 23.14 ├ ○ /admin/debts                         2.86 kB         124 kB
+#15 23.14 ├ ○ /admin/dispatches                      132 B         128 kB
+#15 23.14 ├ ○ /admin/drivers                         131 B         128 kB
+#15 23.14 ├ ○ /admin/orders                        4.81 kB         126 kB
+#15 23.14 ├ ○ /admin/payments                      4.76 kB         126 kB
+#15 23.14 ├ ○ /admin/pricing                       3.78 kB         128 kB
+#15 23.14 ├ ○ /admin/production                      166 B         125 kB
+#15 23.14 ├ ○ /admin/products                      3.47 kB         127 kB
+#15 23.14 ├ ○ /admin/reports                       3.47 kB         125 kB
+#15 23.14 ├ ○ /admin/returns                       4.09 kB         125 kB
+#15 23.14 ├ ○ /admin/routes                          132 B         128 kB
+#15 23.14 ├ ○ /admin/settings                      2.19 kB         124 kB
+#15 23.14 ├ ○ /admin/staff                         1.77 kB         123 kB
+#15 23.14 ├ ○ /driver                              7.56 kB         129 kB
+#15 23.14 ├ ○ /icon.svg                                0 B            0 B
+#15 23.14 ├ ○ /login                               35.5 kB         138 kB
+#15 23.14 ├ ○ /order                               11.4 kB         133 kB
+#15 23.14 ├ ƒ /order/[token]                       8.38 kB         111 kB
+#15 23.14 └ ○ /production                          1.94 kB         127 kB
+#15 23.14 + First Load JS shared by all             103 kB
+#15 23.14   ├ chunks/255-7494a9ede854e6b1.js       46.6 kB
+#15 23.14   ├ chunks/4bd1b696-c023c6e3521b1417.js  54.2 kB
+#15 23.14   └ other shared chunks (total)          1.92 kB
+#15 23.14 
+#15 23.14 
+#15 23.14 ○  (Static)   prerendered as static content
+#15 23.14 ƒ  (Dynamic)  server-rendered on demand
+#15 23.14 
+#15 DONE 23.3s
+
+#16 [runtime 3/5] RUN addgroup --system --gid 1001 nodejs     && adduser --system --uid 1001 nextjs
+#16 CACHED
+
+#17 [runtime 4/5] COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+#17 DONE 0.3s
+
+#18 [runtime 5/5] COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+#18 DONE 0.0s
+
+#19 exporting to image
+#19 exporting layers
+#19 exporting layers 1.4s done
+#19 exporting manifest sha256:d1d7c3bd89f44961223f2ae7f93ae7167fce5e6ee6a6ad1b3d71df27d15c3605 done
+#19 exporting config sha256:a91ff14145eab3fc6af089abecdf3cee01b2c1c4637980ebde70388a80c16202 done
+#19 exporting attestation manifest sha256:79ccb80fe80baa38bd58f7f7ef69bbb2ac24d5639d6340f8786a0688138ce8d8 done
+#19 exporting manifest list sha256:64c7d4988cf1684071fbf053397d028dc94c5383082429a66de2b4201ef6fccb done
+#19 naming to docker.io/library/tandyropt-tandyr-frontend:latest done
+#19 unpacking to docker.io/library/tandyropt-tandyr-frontend:latest
+#19 unpacking to docker.io/library/tandyropt-tandyr-frontend:latest 0.4s done
+#19 DONE 1.9s
+
+#20 resolving provenance for metadata file
+#20 DONE 0.0s
+ Image tandyropt-tandyr-frontend Built 

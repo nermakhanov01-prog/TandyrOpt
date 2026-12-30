@@ -20,15 +20,39 @@ services:
     networks:
       - tandyr_net
 
+  tandyr-migrate:
+    build:
+      context: ./backend
+      dockerfile: ../docker/backend.Dockerfile
+      target: dev
+    container_name: tandyr-migrate
+    restart: "no"
+    depends_on:
+      tandyr-postgres:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt}
+      DATABASE_SYNC_URL: ${DATABASE_SYNC_URL:-postgresql+psycopg://tandyropt:change_me_local_dev_only@tandyr-postgres:5432/tandyropt}
+    mem_limit: 512m
+    networks:
+      - tandyr_net
+
   tandyr-backend:
     build:
       context: ./backend
       dockerfile: ../docker/backend.Dockerfile
+      target: dev
     container_name: tandyr-backend
     restart: unless-stopped
     depends_on:
       tandyr-postgres:
         condition: service_healthy
+      tandyr-migrate:
+        condition: service_completed_successfully
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       DEBUG: ${DEBUG:-false}
@@ -43,6 +67,9 @@ services:
       AUTH_SERVICE_BASE_URL: ${AUTH_SERVICE_BASE_URL:-http://host.docker.internal:8001}
       AUTH_SERVICE_JWKS_URL: ${AUTH_SERVICE_JWKS_URL:-http://host.docker.internal:8001/.well-known/jwks.json}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3020}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:3020}
+      ENABLE_SCHEDULER: ${ENABLE_SCHEDULER:-true}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     ports:
       - "${TANDYR_BACKEND_PORT:-8020}:8000"
     healthcheck:

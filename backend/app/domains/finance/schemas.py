@@ -3,26 +3,29 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.core.types import NonNegativeMoney, PositiveMoney
 
 
 class ExplicitAllocationInput(BaseModel):
     charge_ledger_entry_id: uuid.UUID
-    allocated_amount: Decimal = Field(gt=0)
+    allocated_amount: PositiveMoney
 
 
 class PaymentCreateRequest(BaseModel):
     customer_id: uuid.UUID
     order_id: uuid.UUID | None = None
     method: str
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     payment_date: date | None = None
     reference_code: str | None = Field(default=None, max_length=128)
     notes: str | None = Field(default=None, max_length=1000)
-    auto_confirm: bool = True
-    allocation_mode: str = Field(default="FIFO")
-    explicit_allocations: list[ExplicitAllocationInput] = Field(default_factory=list)
+    auto_confirm: bool = False
+    allocation_mode: Literal["FIFO", "EXPLICIT"] = "FIFO"
+    explicit_allocations: list[ExplicitAllocationInput] = Field(default_factory=list, max_length=200)
 
 
 class PaymentResponse(BaseModel):
@@ -38,6 +41,7 @@ class PaymentResponse(BaseModel):
     payment_date: date
     reference_code: str | None
     notes: str | None
+    rejection_reason: str | None = None
     confirmed_at: datetime | None
     created_at: datetime
 
@@ -64,8 +68,9 @@ class LedgerEntryResponse(BaseModel):
 
 class ManualAdjustmentRequest(BaseModel):
     customer_id: uuid.UUID
-    operation_type: str  # OPENING_BALANCE, MANUAL_ADJUSTMENT_DEBIT, MANUAL_ADJUSTMENT_CREDIT, PENALTY
-    amount: Decimal = Field(gt=0)
+    operation_type: str
+    amount: PositiveMoney
+    direction: Literal["DEBIT", "CREDIT"] | None = None
     effective_date: date | None = None
     reason: str = Field(min_length=3, max_length=1000)
 
@@ -79,7 +84,7 @@ class DriverCashCollectRequest(BaseModel):
     dispatch_id: uuid.UUID | None = None
     customer_id: uuid.UUID
     order_id: uuid.UUID | None = None
-    amount: Decimal = Field(gt=0)
+    amount: PositiveMoney
     notes: str | None = Field(default=None, max_length=1000)
 
 
@@ -99,7 +104,7 @@ class CashCollectionResponse(BaseModel):
 
 class CashHandoverRequest(BaseModel):
     driver_id: uuid.UUID
-    actual_amount: Decimal = Field(ge=0)
+    actual_amount: NonNegativeMoney
     notes: str | None = Field(default=None, max_length=1000)
 
 

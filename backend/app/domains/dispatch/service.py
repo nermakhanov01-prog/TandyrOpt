@@ -1,21 +1,18 @@
 from __future__ import annotations
 
-import io
 import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import AppError
+from app.core.exports import build_pdf
 from app.domains.audit.service import record_audit_event
+from app.domains.auth.models import Role, TenantMembership
 from app.domains.customers.models import Customer, CustomerLocation
 from app.domains.dispatch.models import (
     Delivery,
@@ -37,15 +34,75 @@ from app.domains.dispatch.schemas import (
     DispatchOrderSummary,
     DispatchResponse,
     DriverCreate,
+    DriverUpdate,
     RouteCreate,
     VehicleCreate,
 )
-from app.domains.orders.models import Order, OrderStatus, OrderStatusHistory
+from app.domains.finance.service import lock_customer, post_delivery_charge
+from app.domains.orders.models import Order, OrderItem, OrderStatus, OrderStatusHistory
+from app.domains.pricing.service import compute_delivery_fee
 from app.domains.production.models import InventoryMovement, InventoryMovementType
+from app.domains.returns.models import ReturnItem, ReturnRecord, ReturnStatus
 
 
 def _q2(val: Decimal) -> Decimal:
     return val.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+async def lock_stock(db: AsyncSession, tenant_id: uuid.UUID, delivery_date: date) -> None:
+    """Serialize stock-changing operations for one tenant delivery day."""
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"stock:{tenant_id}:{delivery_date}"})
+
+
+async def _require(db: AsyncSession, model, tenant_id: uuid.UUID, obj_id: uuid.UUID | None, label: str) -> None:
+    if obj_id is None:
+        return
+    found = (await db.execute(select(model.id).where(model.tenant_id == tenant_id, model.id == obj_id))).first()
+    if found is None:
+        raise AppError("NOT_FOUND", status_code=404, detail=f"{label} not found")
+
+
+async def _check_driver_user(db: AsyncSession, tenant_id: uuid.UUID, user_id: uuid.UUID | None,
+                             driver_id: uuid.UUID | None = None) -> None:
+    if user_id is None:
+        return
+    member = (
+        await db.execute(
+            select(TenantMembership.id).where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.user_id == user_id,
+                TenantMembership.role == Role.DRIVER.value,
+                TenantMembership.is_active.is_(True),
+            )
+        )
+    ).first()
+    if member is None:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="User is not an active DRIVER of this tenant")
+    taken = (
+        await db.execute(select(Driver.id).where(Driver.tenant_id == tenant_id, Driver.user_id == user_id))
+    ).scalar_one_or_none()
+    if taken is not None and taken != driver_id:
+        raise AppError("CONFLICT", status_code=409, detail="User is already linked to another driver")
+
+
+async def update_driver(db: AsyncSession, tenant_id: uuid.UUID, driver_id: uuid.UUID, payload: DriverUpdate) -> Driver:
+    d = (
+        await db.execute(select(Driver).where(Driver.tenant_id == tenant_id, Driver.id == driver_id).with_for_update())
+    ).scalar_one_or_none()
+    if d is None:
+        raise AppError("NOT_FOUND", status_code=404, detail="Driver not found")
+    data = payload.model_dump(exclude_unset=True)
+    if "user_id" in data:
+        await _check_driver_user(db, tenant_id, data["user_id"], d.id)
+        d.user_id = data["user_id"]
+    if "vehicle_id" in data:
+        await _require(db, Vehicle, tenant_id, data["vehicle_id"], "Vehicle")
+        d.vehicle_id = data["vehicle_id"]
+    for key in ("full_name", "phone", "is_active"):
+        if data.get(key) is not None:
+            setattr(d, key, data[key].strip() if isinstance(data[key], str) else data[key])
+    await db.commit()
+    return d
 
 
 async def list_vehicles(db: AsyncSession, tenant_id: uuid.UUID) -> list[Vehicle]:
@@ -90,6 +147,8 @@ async def list_drivers(db: AsyncSession, tenant_id: uuid.UUID) -> list[Driver]:
 async def create_driver(
     db: AsyncSession, tenant_id: uuid.UUID, payload: DriverCreate
 ) -> Driver:
+    await _check_driver_user(db, tenant_id, payload.user_id)
+    await _require(db, Vehicle, tenant_id, payload.vehicle_id, "Vehicle")
     d = Driver(
         tenant_id=tenant_id,
         user_id=payload.user_id,
@@ -119,6 +178,20 @@ async def list_routes(db: AsyncSession, tenant_id: uuid.UUID) -> list[Route]:
 async def create_route(
     db: AsyncSession, tenant_id: uuid.UUID, payload: RouteCreate
 ) -> Route:
+    await _require(db, Driver, tenant_id, payload.default_driver_id, "Driver")
+    await _require(db, Vehicle, tenant_id, payload.default_vehicle_id, "Vehicle")
+    loc_ids = [st.customer_location_id for st in payload.stops]
+    if len(set(loc_ids)) != len(loc_ids):
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Duplicate route stop")
+    locations = list(
+        (
+            await db.execute(
+                select(CustomerLocation).where(CustomerLocation.tenant_id == tenant_id, CustomerLocation.id.in_(loc_ids))
+            )
+        ).scalars()
+    ) if loc_ids else []
+    if len(locations) != len(loc_ids):
+        raise AppError("LOCATION_NOT_FOUND", status_code=404)
     r = Route(
         tenant_id=tenant_id,
         code=payload.code.strip().upper(),
@@ -128,6 +201,8 @@ async def create_route(
     )
     db.add(r)
     await db.flush()
+    for loc in locations:
+        loc.route_id = r.id
     for st in payload.stops:
         db.add(
             RouteStop(
@@ -221,12 +296,20 @@ async def _serialize_dispatch(db: AsyncSession, disp: Dispatch) -> DispatchRespo
                 total_amount=o.total_amount,
                 delivery_id=dlv.id if dlv else None,
                 delivery_status=dlv.status if dlv else None,
+                delivered_total=dlv.delivered_total if dlv else None,
+                payment_method=o.payment_method,
+                preferred_delivery_time=o.preferred_delivery_time,
+                comment=o.comment,
+                latitude=loc.latitude if loc else None,
+                longitude=loc.longitude if loc else None,
                 items=[
                     {
                         "order_item_id": str(it.id),
                         "product_id": str(it.product_id),
                         "sku": it.product_sku_snapshot,
                         "name_ru": it.product_name_ru_snapshot,
+                        "name_kk": it.product_name_kk_snapshot,
+                        "unit": it.unit_snapshot,
                         "ordered_qty": str(it.ordered_qty),
                         "allocated_qty": str(it.allocated_qty) if it.allocated_qty is not None else None,
                         "unit_price": str(it.unit_price),
@@ -259,13 +342,28 @@ async def create_dispatch(
     actor_role: str,
     payload: DispatchCreate,
 ) -> DispatchResponse:
+    driver_id, vehicle_id = payload.driver_id, payload.vehicle_id
+    if payload.route_id:
+        route = (
+            await db.execute(select(Route).where(Route.tenant_id == tenant_id, Route.id == payload.route_id))
+        ).scalar_one_or_none()
+        if route is None:
+            raise AppError("NOT_FOUND", status_code=404, detail="Route not found")
+        driver_id = driver_id or route.default_driver_id
+        vehicle_id = vehicle_id or route.default_vehicle_id
+    if driver_id is None:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="driver_id is required")
     driver = (
         await db.execute(
-            select(Driver).where(Driver.tenant_id == tenant_id, Driver.id == payload.driver_id)
+            select(Driver).where(Driver.tenant_id == tenant_id, Driver.id == driver_id)
         )
     ).scalar_one_or_none()
     if driver is None:
         raise AppError("NOT_FOUND", status_code=404, detail="Driver not found")
+    if not driver.is_active:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Driver is inactive")
+    await _require(db, Route, tenant_id, payload.route_id, "Route")
+    await _require(db, Vehicle, tenant_id, payload.vehicle_id, "Vehicle")
 
     unique_order_ids = list(dict.fromkeys(payload.order_ids))
     orders = list(
@@ -274,7 +372,9 @@ async def create_dispatch(
                 select(Order)
                 .options(selectinload(Order.items))
                 .where(Order.tenant_id == tenant_id, Order.id.in_(unique_order_ids))
+                .order_by(Order.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalars().all()
     )
@@ -300,16 +400,23 @@ async def create_dispatch(
     # Check stock availability against inventory_movements (block over-dispatch!)
     required_by_prod: dict[uuid.UUID, Decimal] = defaultdict(lambda: Decimal("0"))
     for o in orders:
-        if o.status not in (OrderStatus.READY.value, OrderStatus.CONFIRMED.value):
+        if o.status != OrderStatus.READY.value:
             raise AppError(
                 "INVALID_ORDER_STATUS_FOR_DISPATCH",
                 status_code=422,
-                detail=f"Order {o.order_number} must be READY (or CONFIRMED) to dispatch",
+                detail=f"Order {o.order_number} must be READY to dispatch",
+            )
+        if o.delivery_date != payload.delivery_date:
+            raise AppError(
+                "DISPATCH_DATE_MISMATCH",
+                status_code=422,
+                detail=f"Order {o.order_number} is scheduled for {o.delivery_date.isoformat()}",
             )
         for it in o.items:
             qty_to_load = it.allocated_qty if it.allocated_qty is not None else it.ordered_qty
             required_by_prod[it.product_id] += qty_to_load
 
+    await lock_stock(db, tenant_id, payload.delivery_date)
     avail_rows = (
         await db.execute(
             select(
@@ -352,7 +459,7 @@ async def create_dispatch(
         delivery_date=payload.delivery_date,
         route_id=payload.route_id,
         driver_id=driver.id,
-        vehicle_id=payload.vehicle_id or driver.vehicle_id,
+        vehicle_id=vehicle_id or driver.vehicle_id,
         status=DispatchStatus.LOADED.value,
         created_by_user_id=actor_user_id,
         loaded_at=datetime.now(UTC),
@@ -361,6 +468,20 @@ async def create_dispatch(
     await db.flush()
 
     order_map = {o.id: o for o in orders}
+    if payload.route_id:
+        stops = dict(
+            (
+                await db.execute(
+                    select(RouteStop.customer_location_id, RouteStop.stop_order).where(
+                        RouteStop.tenant_id == tenant_id, RouteStop.route_id == payload.route_id
+                    )
+                )
+            ).all()
+        )
+        position = {oid: i for i, oid in enumerate(unique_order_ids)}
+        unique_order_ids.sort(
+            key=lambda oid: (stops.get(order_map[oid].customer_location_id, 10**6), position[oid])
+        )
     for idx, oid in enumerate(unique_order_ids, start=1):
         o = order_map[oid]
         db.add(
@@ -440,7 +561,7 @@ async def list_dispatches(
         stmt = stmt.where(Dispatch.delivery_date == delivery_date)
     if driver_id is not None:
         stmt = stmt.where(Dispatch.driver_id == driver_id)
-    stmt = stmt.order_by(Dispatch.created_at.desc())
+    stmt = stmt.order_by(Dispatch.delivery_date.desc(), Dispatch.created_at.desc()).limit(100)
     rows = list((await db.execute(stmt)).scalars().all())
     return [await _serialize_dispatch(db, d) for d in rows]
 
@@ -450,7 +571,7 @@ async def get_driver_for_user(
 ) -> Driver:
     drv = (
         await db.execute(
-            select(Driver).where(Driver.tenant_id == tenant_id, Driver.user_id == user_id)
+            select(Driver).where(Driver.tenant_id == tenant_id, Driver.user_id == user_id, Driver.is_active.is_(True))
         )
     ).scalar_one_or_none()
     if drv is None:
@@ -471,21 +592,6 @@ async def confirm_delivery(
     if payload.status not in {s.value for s in DeliveryStatus}:
         raise AppError("VALIDATION_ERROR", status_code=422, detail="Invalid delivery status")
 
-    # Idempotency replay check
-    if idempotency_key:
-        existing_idem = (
-            await db.execute(
-                select(Delivery)
-                .options(selectinload(Delivery.items))
-                .where(
-                    Delivery.tenant_id == tenant_id,
-                    Delivery.idempotency_key == idempotency_key,
-                )
-            )
-        ).scalar_one_or_none()
-        if existing_idem is not None:
-            return DeliveryResponse.model_validate(existing_idem)
-
     disp = (
         await db.execute(
             select(Dispatch)
@@ -502,17 +608,43 @@ async def confirm_delivery(
     if not any(di.order_id == payload.order_id for di in disp.items):
         raise AppError("NOT_FOUND", status_code=404, detail="Order not in this dispatch")
 
-    # Lock order row
+    customer_id = (
+        await db.execute(select(Order.customer_id).where(Order.tenant_id == tenant_id, Order.id == payload.order_id))
+    ).scalar_one_or_none()
+    if customer_id is None:
+        raise AppError("NOT_FOUND", status_code=404, detail="Order not found")
+    await lock_customer(db, tenant_id=tenant_id, customer_id=customer_id)
+    disp = (
+        await db.execute(
+            select(Dispatch)
+            .options(selectinload(Dispatch.items))
+            .where(Dispatch.tenant_id == tenant_id, Dispatch.id == payload.dispatch_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     order = (
         await db.execute(
             select(Order)
             .options(selectinload(Order.items))
             .where(Order.tenant_id == tenant_id, Order.id == payload.order_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
-    ).scalar_one_or_none()
-    if order is None:
-        raise AppError("NOT_FOUND", status_code=404, detail="Order not found")
+    ).scalar_one()
+
+    if idempotency_key:
+        existing_idem = (
+            await db.execute(
+                select(Delivery)
+                .options(selectinload(Delivery.items))
+                .where(Delivery.tenant_id == tenant_id, Delivery.idempotency_key == idempotency_key)
+            )
+        ).scalar_one_or_none()
+        if existing_idem is not None:
+            if existing_idem.order_id != order.id or existing_idem.status != payload.status:
+                raise AppError("IDEMPOTENCY_CONFLICT", status_code=409)
+            return DeliveryResponse.model_validate(existing_idem)
 
     # Prevent duplicate delivery for same order
     existing_deliv = (
@@ -531,7 +663,14 @@ async def confirm_delivery(
             detail="Delivery already confirmed for this order",
         )
 
+    if order.status != OrderStatus.DISPATCHED.value:
+        raise AppError("INVALID_ORDER_TRANSITION", status_code=409, detail=f"Order is {order.status}")
+
     input_qty_map = {it.order_item_id: it.delivered_qty for it in payload.items}
+    if len(input_qty_map) != len(payload.items) or not set(input_qty_map) <= {oi.id for oi in order.items}:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Unknown or duplicate order item")
+    if payload.status == DeliveryStatus.DELIVERED_PARTIAL.value and not input_qty_map:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Partial delivery requires item quantities")
 
     delivered_subtotal = Decimal("0.00")
     deliv_item_rows: list[DeliveryItem] = []
@@ -544,13 +683,15 @@ async def confirm_delivery(
         else:
             deliv_qty = input_qty_map.get(oi.id, Decimal("0"))
 
-        max_allowed = oi.ordered_qty
+        max_allowed = oi.allocated_qty if oi.allocated_qty is not None else oi.ordered_qty
         if deliv_qty > max_allowed:
             raise AppError(
                 "DELIVERED_EXCEEDS_ORDERED",
                 status_code=422,
-                detail="Delivered quantity cannot exceed ordered quantity",
+                detail="Delivered quantity cannot exceed loaded quantity",
             )
+        if payload.status == DeliveryStatus.DELIVERED_FULL.value and deliv_qty != max_allowed:
+            raise AppError("VALIDATION_ERROR", status_code=422, detail="Use DELIVERED_PARTIAL for incomplete delivery")
         line_total = _q2(deliv_qty * oi.unit_price)
         delivered_subtotal += line_total
         deliv_item_rows.append(
@@ -567,6 +708,10 @@ async def confirm_delivery(
         )
 
     delivered_subtotal = _q2(delivered_subtotal)
+    if payload.status in (DeliveryStatus.DELIVERED_FULL.value, DeliveryStatus.DELIVERED_PARTIAL.value) and not any(
+        r.delivered_qty > 0 for r in deliv_item_rows
+    ):
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Delivered quantity must be positive")
     # Proportional discount & delivery fee rule (docs/FINANCIAL_RULES.md §3.4)
     if delivered_subtotal == Decimal("0.00"):
         delivered_discount = Decimal("0.00")
@@ -577,7 +722,14 @@ async def confirm_delivery(
             delivered_discount = _q2(order.discount_amount * delivered_subtotal / order.subtotal_amount)
         else:
             delivered_discount = Decimal("0.00")
-        delivered_fee = order.delivery_fee
+        if order.delivery_fee_rule_snapshot is not None:
+            delivered_fee, _ = compute_delivery_fee(
+                items_subtotal=delivered_subtotal,
+                delivery_fee_rule=order.delivery_fee_rule_snapshot,
+                free_delivery_threshold=order.free_delivery_threshold_snapshot,
+            )
+        else:
+            delivered_fee = order.delivery_fee
         delivered_total = _q2(max(Decimal("0.00"), delivered_subtotal - delivered_discount + delivered_fee))
 
     delivery = Delivery(
@@ -602,8 +754,6 @@ async def confirm_delivery(
         db.add(item_row)
 
     # Post immutable DELIVERY_CHARGE to financial_ledger in the same transaction
-    from app.domains.finance.service import post_delivery_charge
-
     await post_delivery_charge(
         db,
         tenant_id=tenant_id,
@@ -626,6 +776,19 @@ async def confirm_delivery(
         order.cancellation_reason = f"{payload.status}: {payload.comment or ''}".strip()
 
     order.status = new_order_status
+    order.updated_at = datetime.now(UTC)
+    done_count = (
+        await db.execute(
+            select(func.count()).select_from(Delivery).where(
+                Delivery.tenant_id == tenant_id, Delivery.dispatch_id == disp.id
+            )
+        )
+    ).scalar_one()
+    if done_count >= len(disp.items):
+        disp.status = DispatchStatus.COMPLETED.value
+        disp.completed_at = datetime.now(UTC)
+    else:
+        disp.status = DispatchStatus.IN_TRANSIT.value
     db.add(
         OrderStatusHistory(
             tenant_id=tenant_id,
@@ -677,32 +840,81 @@ async def confirm_delivery(
     )
 
 
-def export_load_sheet_pdf(disp: DispatchResponse) -> bytes:
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4)
-    styles = getSampleStyleSheet()
-    elements = [
-        Paragraph(
-            f"TandyrOpt Load Sheet — {disp.dispatch_number} ({disp.delivery_date.isoformat()})",
-            styles["Heading2"],
-        ),
-        Paragraph(f"Driver: {disp.driver_name} | Status: {disp.status}", styles["Normal"]),
-        Spacer(1, 10),
-    ]
-    data = [["Stop", "Order #", "Shop", "Address", "Total (KZT)"]]
-    for o in disp.orders:
-        data.append([str(o.stop_order), o.order_number, o.shop_name, o.address, str(o.total_amount)])
-    t = Table(data, repeatRows=1)
-    t.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#78350F")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-                ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
-            ]
-        )
+async def list_deliveries(
+    db: AsyncSession,
+    *,
+    tenant_id: uuid.UUID,
+    delivery_id: uuid.UUID | None = None,
+    customer_id: uuid.UUID | None = None,
+    driver_id: uuid.UUID | None = None,
+    delivery_date: date | None = None,
+    limit: int = 100,
+) -> list[DeliveryResponse]:
+    stmt = (
+        select(Delivery, Order, Customer.shop_name)
+        .options(selectinload(Delivery.items))
+        .join(Order, (Order.tenant_id == Delivery.tenant_id) & (Order.id == Delivery.order_id))
+        .join(Customer, (Customer.tenant_id == Order.tenant_id) & (Customer.id == Order.customer_id))
+        .where(Delivery.tenant_id == tenant_id)
     )
-    elements.append(t)
-    doc.build(elements)
-    return buf.getvalue()
+    if delivery_id:
+        stmt = stmt.where(Delivery.id == delivery_id)
+    if customer_id:
+        stmt = stmt.where(Order.customer_id == customer_id)
+    if driver_id:
+        stmt = stmt.where(Delivery.driver_id == driver_id)
+    if delivery_date:
+        stmt = stmt.where(Order.delivery_date == delivery_date)
+    rows = (await db.execute(stmt.order_by(Delivery.confirmed_at.desc()).limit(limit))).all()
+    items = [i for d, _, _ in rows for i in d.items]
+    names: dict[uuid.UUID, str] = {}
+    returned: dict[uuid.UUID, Decimal] = {}
+    if items:
+        names = dict(
+            (
+                await db.execute(
+                    select(OrderItem.id, OrderItem.product_name_ru_snapshot).where(
+                        OrderItem.tenant_id == tenant_id, OrderItem.id.in_([i.order_item_id for i in items])
+                    )
+                )
+            ).all()
+        )
+        returned = dict(
+            (
+                await db.execute(
+                    select(ReturnItem.delivery_item_id, func.sum(ReturnItem.returned_qty))
+                    .join(ReturnRecord, ReturnRecord.id == ReturnItem.return_id)
+                    .where(
+                        ReturnItem.tenant_id == tenant_id,
+                        ReturnItem.delivery_item_id.in_([i.id for i in items]),
+                        ReturnRecord.status.in_([ReturnStatus.PENDING.value, ReturnStatus.APPROVED.value]),
+                    )
+                    .group_by(ReturnItem.delivery_item_id)
+                )
+            ).all()
+        )
+    out = []
+    for d, o, shop in rows:
+        resp = DeliveryResponse.model_validate(d)
+        resp.order_number, resp.customer_id, resp.shop_name, resp.delivery_date = (
+            o.order_number, o.customer_id, shop, o.delivery_date
+        )
+        for it in resp.items:
+            it.product_name = names.get(it.order_item_id)
+            it.returnable_qty = it.delivered_qty - returned.get(it.id, Decimal("0"))
+        out.append(resp)
+    return out
+
+
+def export_load_sheet_pdf(disp: DispatchResponse) -> bytes:
+    rows = []
+    for o in disp.orders:
+        goods = ", ".join(f"{i['name_ru']} x{i['allocated_qty'] or i['ordered_qty']}" for i in o.items)
+        rows.append([o.stop_order, o.order_number, o.shop_name, o.address, o.phone, goods, o.total_amount])
+    return build_pdf(
+        f"Load sheet {disp.dispatch_number} ({disp.delivery_date.isoformat()})",
+        ["#", "Order", "Shop", "Address", "Phone", "Items", "Total (KZT)"],
+        rows,
+        subtitle=f"Driver: {disp.driver_name} | Status: {disp.status}",
+        wide=True,
+    )

@@ -3,7 +3,9 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Tag, Trash2 } from "lucide-react";
-import { ApiClientError, apiFetch } from "@/lib/api";
+import { Feedback, useMe } from "@/components/ui";
+import { isManager } from "@/lib/roles";
+import { apiFetch, errorMessage } from "@/lib/api";
 import { useLocale } from "@/lib/i18n";
 import type {
   Customer,
@@ -14,8 +16,9 @@ import type {
 } from "@/types/api";
 
 export function PricingManager() {
-  const { t, locale } = useLocale();
+  const { t, l, locale } = useLocale();
   const queryClient = useQueryClient();
+  const canWrite = isManager(useMe().data?.role);
   const [tab, setTab] = useState<"lists" | "customer">("lists");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -42,12 +45,12 @@ export function PricingManager() {
   const [assignCustId, setAssignCustId] = useState<string>("");
   const [assignListId, setAssignListId] = useState<string>("");
 
-  const { data: priceLists = [], isLoading: loadingLists } = useQuery({
+  const { data: priceLists = [], isLoading: loadingLists, error: listsError } = useQuery({
     queryKey: ["admin", "price-lists"],
     queryFn: () => apiFetch<PriceList[]>("/v1/admin/pricing/price-lists"),
   });
 
-  const { data: customerPrices = [] } = useQuery({
+  const { data: customerPrices = [], error: cpError } = useQuery({
     queryKey: ["admin", "customer-prices"],
     queryFn: () => apiFetch<CustomerPrice[]>("/v1/admin/pricing/customer-prices"),
   });
@@ -87,7 +90,7 @@ export function PricingManager() {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ["admin", "price-lists"] });
     },
-    onError: (err) => setErrorMsg(err instanceof ApiClientError ? err.message : "Error"),
+    onError: (err) => setErrorMsg(errorMessage(err)),
   });
 
   const upsertListItemMutation = useMutation({
@@ -101,7 +104,7 @@ export function PricingManager() {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ["admin", "price-lists"] });
     },
-    onError: (err) => setErrorMsg(err instanceof ApiClientError ? err.message : "Error"),
+    onError: (err) => setErrorMsg(errorMessage(err)),
   });
 
   const upsertCustomerPriceMutation = useMutation({
@@ -119,7 +122,7 @@ export function PricingManager() {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ["admin", "customer-prices"] });
     },
-    onError: (err) => setErrorMsg(err instanceof ApiClientError ? err.message : "Error"),
+    onError: (err) => setErrorMsg(errorMessage(err)),
   });
 
   const deleteCustomerPriceMutation = useMutation({
@@ -128,6 +131,7 @@ export function PricingManager() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["admin", "customer-prices"] });
     },
+    onError: (err) => setErrorMsg(errorMessage(err)),
   });
 
   const assignListMutation = useMutation({
@@ -140,7 +144,7 @@ export function PricingManager() {
       setErrorMsg(null);
       queryClient.invalidateQueries({ queryKey: ["admin", "customers"] });
     },
-    onError: (err) => setErrorMsg(err instanceof ApiClientError ? err.message : "Error"),
+    onError: (err) => setErrorMsg(errorMessage(err)),
   });
 
   return (
@@ -151,7 +155,7 @@ export function PricingManager() {
           <p className="mt-1 text-sm text-espresso-700">{t("pricing.subtitle")}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setTab("lists")}
@@ -177,6 +181,7 @@ export function PricingManager() {
         </div>
       </div>
 
+      {(listsError ?? cpError) && <Feedback error={errorMessage(listsError ?? cpError)} />}
       {errorMsg && (
         <div className="rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
           {errorMsg}
@@ -185,7 +190,7 @@ export function PricingManager() {
 
       {tab === "lists" ? (
         <div className="space-y-5">
-          <div className="flex justify-end">
+          {canWrite && <div className="flex justify-end">
             <button
               type="button"
               onClick={() => setShowNewList((v) => !v)}
@@ -194,7 +199,7 @@ export function PricingManager() {
               <Plus className="h-4 w-4" />
               {t("pricing.newPriceList")}
             </button>
-          </div>
+          </div>}
 
           {showNewList && (
             <form
@@ -224,7 +229,7 @@ export function PricingManager() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Оптовый прайс"
+                  placeholder={l("Оптовый прайс", "Көтерме баға")}
                   className="mt-1 w-full rounded-xl border border-cream-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -304,7 +309,7 @@ export function PricingManager() {
               {priceLists.map((pl) => (
                 <div
                   key={pl.id}
-                  className="rounded-2xl border border-cream-300 bg-white p-5 shadow-sm"
+                  className="min-w-0 rounded-2xl border border-cream-300 bg-white p-5 shadow-sm"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -367,13 +372,13 @@ export function PricingManager() {
           )}
 
           {/* Add/Update Item in Price List & Assign Price List to Customer */}
-          <div className="grid gap-4 lg:grid-cols-2">
+          {canWrite && <div className="grid gap-4 lg:grid-cols-2">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 upsertListItemMutation.mutate();
               }}
-              className="space-y-3 rounded-2xl border border-cream-300 bg-cream-50 p-4"
+              className="min-w-0 space-y-3 rounded-2xl border border-cream-300 bg-cream-50 p-4"
             >
               <h3 className="text-sm font-extrabold text-espresso-950">
                 {t("pricing.itemsInList")} — {t("pricing.savePrice")}
@@ -412,7 +417,7 @@ export function PricingManager() {
                   value={itemUnitPrice}
                   onChange={(e) => setItemUnitPrice(e.target.value)}
                   placeholder={t("pricing.unitPrice")}
-                  className="flex-1 rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm"
+                  className="min-w-0 flex-1 rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm"
                 />
                 <button
                   type="submit"
@@ -428,7 +433,7 @@ export function PricingManager() {
                 e.preventDefault();
                 assignListMutation.mutate();
               }}
-              className="space-y-3 rounded-2xl border border-cream-300 bg-cream-50 p-4"
+              className="min-w-0 space-y-3 rounded-2xl border border-cream-300 bg-cream-50 p-4"
             >
               <h3 className="text-sm font-extrabold text-espresso-950">
                 {t("pricing.assignCustomer")}
@@ -451,7 +456,7 @@ export function PricingManager() {
                 onChange={(e) => setAssignListId(e.target.value)}
                 className="w-full rounded-xl border border-cream-300 bg-white px-3 py-2 text-sm"
               >
-                <option value="">— Без индивидуального прайс-листа —</option>
+                <option value="">— {l("Без индивидуального прайс-листа", "Жеке баға тізімінсіз")} —</option>
                 {priceLists.map((pl) => (
                   <option key={pl.id} value={pl.id}>
                     {pl.name} ({pl.code})
@@ -465,11 +470,11 @@ export function PricingManager() {
                 {t("common.save")}
               </button>
             </form>
-          </div>
+          </div>}
         </div>
       ) : (
         <div className="space-y-5">
-          <form
+          {canWrite && <form
             onSubmit={(e) => {
               e.preventDefault();
               upsertCustomerPriceMutation.mutate();
@@ -517,7 +522,7 @@ export function PricingManager() {
             >
               {t("pricing.savePrice")}
             </button>
-          </form>
+          </form>}
 
           <div className="overflow-x-auto rounded-2xl border border-cream-300 bg-white shadow-sm">
             <table className="w-full text-left text-sm">
@@ -553,14 +558,14 @@ export function PricingManager() {
                         v{cp.version}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
+                        {canWrite && <button
                           type="button"
                           onClick={() => deleteCustomerPriceMutation.mutate(cp.id)}
                           className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
                           title={t("pricing.deletePrice")}
                         >
                           <Trash2 className="h-4 w-4" />
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   );

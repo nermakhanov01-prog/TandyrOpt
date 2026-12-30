@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.errors import AppError
+from app.core.types import reject_nulls
 from app.domains.audit.service import record_audit_event
 from app.domains.customers.models import Customer, CustomerGroup
 from app.domains.pricing.models import (
@@ -540,7 +541,7 @@ async def update_price_list(
     if pl is None:
         raise AppError("PRICE_LIST_NOT_FOUND", status_code=404)
 
-    updates = payload.model_dump(exclude_unset=True)
+    updates = reject_nulls(PriceList, payload.model_dump(exclude_unset=True))
     before = {"version": pl.version, "name": pl.name, "is_active": pl.is_active}
     for key, val in updates.items():
         if key == "volume_discount_tiers" and val is not None:

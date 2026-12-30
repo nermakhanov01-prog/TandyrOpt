@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     staff_cookie_name: str = "tandyr_staff_session"
+    staff_refresh_cookie_name: str = "tandyr_staff_refresh"
     customer_cookie_name: str = "tandyr_cust_session"
     staff_csrf_cookie_name: str = "tandyr_staff_csrf"
     customer_csrf_cookie_name: str = "tandyr_cust_csrf"
@@ -68,6 +69,9 @@ class Settings(BaseSettings):
     rate_limit_customer_token_per_min: int = Field(default=10, ge=1)
     rate_limit_step_up_per_5min: int = Field(default=5, ge=1)
     rate_limit_auth_login_per_min: int = Field(default=15, ge=1)
+    # CIDRs of reverse proxies allowed to supply X-Forwarded-For.
+    trusted_proxies: str = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+    enable_scheduler: bool = True
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -96,6 +100,9 @@ class Settings(BaseSettings):
 
         if "change_me" in self.database_url.lower():
             errors.append("DATABASE_URL contains default placeholder credentials in production.")
+
+        if not self.app_public_url.startswith("https://"):
+            errors.append("APP_PUBLIC_URL must be an https:// URL in production.")
 
         if errors:
             raise ValueError("Production fail-fast configuration error: " + " ".join(errors))

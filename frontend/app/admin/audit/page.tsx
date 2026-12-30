@@ -1,63 +1,52 @@
 "use client";
 
-import React from "react";
-import { useQuery } from "@tanstack/react-query";
-import { FileText } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import React, { useState } from "react";
+import { Btn, Card, Page, QueryState, Table, inputAuto, useApi } from "@/components/ui";
+import { useLocale } from "@/lib/i18n";
 
-interface AuditRow {
-  id: string;
-  actor_type: string;
-  actor_role: string | null;
-  action: string;
-  entity_type: string;
-  reason: string | null;
-  created_at: string;
-}
+interface Log { id: string; actor_type: string; actor_role: string | null; action: string; entity_type: string; entity_id: string | null; reason: string | null; before_state: object | null; after_state: object | null; created_at: string }
+const PAGE = 100;
 
-export default function AdminAuditPage() {
-  const { data: logs = [], isLoading } = useQuery({
-    queryKey: ["admin", "audit"],
-    queryFn: () => apiFetch<AuditRow[]>("/v1/admin/audit"),
-  });
-
+export default function AuditPage() {
+  const { l, t } = useLocale();
+  const [action, setAction] = useState("");
+  const [entity, setEntity] = useState("");
+  const [offset, setOffset] = useState(0);
+  const qs = new URLSearchParams({ limit: String(PAGE), offset: String(offset), ...(action ? { action } : {}), ...(entity ? { entity_type: entity } : {}) });
+  const q = useApi<Log[]>(`/v1/admin/audit?${qs}`);
   return (
-    <div className="space-y-5">
-      <h1 className="flex items-center gap-2 text-2xl font-extrabold text-espresso-950">
-        <FileText className="h-6 w-6 text-amberbrand-600" /> Журнал аудита
-      </h1>
-      <div className="overflow-x-auto rounded-2xl border border-cream-300 bg-white shadow-sm">
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-cream-300 bg-cream-50 font-bold uppercase text-espresso-700">
-            <tr>
-              <th className="px-4 py-3">Время (UTC)</th>
-              <th className="px-4 py-3">Роль</th>
-              <th className="px-4 py-3">Событие</th>
-              <th className="px-4 py-3">Сущность</th>
-              <th className="px-4 py-3">Причина</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-cream-200">
-            {isLoading ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-espresso-700">
-                  Загрузка...
+    <Page title={t("nav.audit")}>
+      <Card>
+        <div className="mb-3 flex flex-wrap gap-2">
+          <input className={inputAuto} placeholder={l("Действие", "Әрекет")} value={action} onChange={(e) => { setAction(e.target.value); setOffset(0); }} />
+          <input className={inputAuto} placeholder={l("Объект (order, payment…)", "Объект (order, payment…)")} value={entity} onChange={(e) => { setEntity(e.target.value); setOffset(0); }} />
+        </div>
+        <QueryState q={q} />
+        {!!q.data?.length && (
+          <Table head={[l("Время", "Уақыты"), l("Кто", "Кім"), l("Действие", "Әрекет"), l("Объект", "Объект"), l("Детали", "Мәліметтер")]}>
+            {q.data.map((a) => (
+              <tr key={a.id}>
+                <td className="whitespace-nowrap">{new Date(a.created_at).toLocaleString()}</td>
+                <td>{a.actor_role ?? a.actor_type}</td>
+                <td className="font-mono text-xs">{a.action}</td>
+                <td>{a.entity_type}<div className="font-mono text-[10px] text-espresso-700">{a.entity_id?.slice(0, 8)}</div></td>
+                <td>
+                  {a.reason}
+                  {(a.before_state || a.after_state) && (
+                    <details><summary className="cursor-pointer text-xs underline">{l("Изменения", "Өзгерістер")}</summary>
+                      <pre className="max-w-md overflow-x-auto whitespace-pre-wrap text-[11px]">{JSON.stringify({ before: a.before_state, after: a.after_state }, null, 2)}</pre>
+                    </details>
+                  )}
                 </td>
               </tr>
-            ) : (
-              logs.map((l) => (
-                <tr key={l.id}>
-                  <td className="px-4 py-2.5 whitespace-nowrap">{l.created_at}</td>
-                  <td className="px-4 py-2.5 font-bold">{l.actor_role ?? l.actor_type}</td>
-                  <td className="px-4 py-2.5 font-extrabold text-espresso-950">{l.action}</td>
-                  <td className="px-4 py-2.5">{l.entity_type}</td>
-                  <td className="px-4 py-2.5 text-espresso-700">{l.reason ?? "—"}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            ))}
+          </Table>
+        )}
+        <div className="mt-3 flex gap-2">
+          <Btn variant="secondary" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>←</Btn>
+          <Btn variant="secondary" disabled={(q.data?.length ?? 0) < PAGE} onClick={() => setOffset(offset + PAGE)}>→</Btn>
+        </div>
+      </Card>
+    </Page>
   );
 }

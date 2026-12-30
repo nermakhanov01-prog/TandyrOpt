@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError
 from jwt.algorithms import RSAAlgorithm
 
 from app.core.config import Settings, get_settings
@@ -25,7 +25,7 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     try:
         return _password_hasher.verify(password_hash, password)
-    except VerifyMismatchError:
+    except (VerificationError, InvalidHashError):
         return False
 
 
@@ -49,30 +49,38 @@ def create_staff_jwt(
     role: str,
     email: str,
     settings: Settings | None = None,
+    session_version: int = 0,
+    refresh: bool = False,
 ) -> str:
     cfg = settings or get_settings()
     now = datetime.now(UTC)
+    ttl = timedelta(days=cfg.refresh_token_expire_days) if refresh else timedelta(minutes=cfg.access_token_expire_minutes)
     payload = {
         "sub": user_id,
         "tid": tenant_id,
         "role": role,
         "email": email,
-        "type": "staff_access",
+        "sv": session_version,
+        "type": "staff_refresh" if refresh else "staff_access",
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=cfg.access_token_expire_minutes)).timestamp()),
+        "exp": int((now + ttl).timestamp()),
         "jti": secrets.token_hex(16),
     }
     return jwt.encode(payload, cfg.secret_key, algorithm="HS256")
 
 
-def decode_local_staff_jwt(token: str, settings: Settings | None = None) -> dict[str, Any]:
+def decode_local_staff_jwt(token: str, settings: Settings | None = None, *, refresh: bool = False) -> dict[str, Any]:
     cfg = settings or get_settings()
-    return jwt.decode(
+    payload = jwt.decode(
         token,
         cfg.secret_key,
         algorithms=["HS256"],
         options={"require": ["sub", "tid", "role", "exp"]},
     )
+    expected = "staff_refresh" if refresh else "staff_access"
+    if payload.get("type", "staff_access") != expected:
+        raise jwt.InvalidTokenError("Unexpected token type.")
+    return payload
 
 
 def create_customer_jwt(
@@ -135,7 +143,7 @@ def verify_csrf_token(token: str, session_subject: str, settings: Settings | Non
         f"{session_subject}:{nonce}".encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()[:32]
-    return hmac.compare_digest(provided_sig, expected_sig)
+    return hmac.compare_digest(provided_sig.encode(), expected_sig.encode())
 
 
 class ExternalJWKSClient:

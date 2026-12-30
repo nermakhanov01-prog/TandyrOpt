@@ -16,6 +16,7 @@ import {
   Truck,
 } from "lucide-react";
 import { LocaleSwitcher } from "@/components/layout/LocaleSwitcher";
+import { useLabel } from "@/components/ui";
 import { useLocale } from "@/lib/i18n";
 import type {
   CustomerCatalogCategory,
@@ -77,6 +78,7 @@ export function OrderHeader({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-label={viewMode === "new" ? t("order.myOrders") : t("order.newOrder")}
             onClick={() => onToggleView(viewMode === "new" ? "history" : "new")}
             className="flex items-center gap-1.5 rounded-xl border border-cream-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-espresso-800 hover:bg-cream-200"
           >
@@ -186,7 +188,7 @@ export function RepeatOrderButton({
             {previousOrder.delivery_date
               ? formatShortDate(previousOrder.delivery_date, locale)
               : ""}{" "}
-            ({previousOrder.items.length} поз.) · {t("order.repeatHint")}
+            ({previousOrder.items.length} {locale === "kk" ? "позиция" : "поз."}) · {t("order.repeatHint")}
           </p>
           {previousOrder.price_changed_count > 0 && (
             <p className="mt-1 text-xs font-semibold text-amberbrand-800">
@@ -216,7 +218,7 @@ export function QuantityStepper({
   qtyString: string | undefined;
   onChange: (nextQty: string | null) => void;
 }) {
-  const { t } = useLocale();
+  const { t, l, locale } = useLocale();
   const minQty = Number(product.min_order_qty);
   const step = Number(product.qty_step);
   const current = Number(qtyString ?? 0);
@@ -245,7 +247,7 @@ export function QuantityStepper({
       <div className="flex items-center gap-2">
         <button
           type="button"
-          aria-label="Уменьшить количество"
+          aria-label={l("Уменьшить количество", "Санын азайту")}
           disabled={current <= 0}
           onClick={() => {
             if (current <= minQty) onChange(null);
@@ -258,6 +260,7 @@ export function QuantityStepper({
 
         <input
           type="number"
+          aria-label={locale === "kk" ? product.name_kk : product.name_ru}
           inputMode={isKg ? "decimal" : "numeric"}
           min={0}
           step={step}
@@ -276,7 +279,7 @@ export function QuantityStepper({
 
         <button
           type="button"
-          aria-label="Увеличить количество"
+          aria-label={l("Увеличить количество", "Санын көбейту")}
           onClick={() => applyQty(current <= 0 ? minQty : current + step)}
           className="flex h-10 w-10 items-center justify-center rounded-xl bg-amberbrand-500 text-white shadow-sm hover:bg-amberbrand-600"
         >
@@ -629,6 +632,7 @@ export function OrderConfirmation({
   staleNotice: boolean;
 }) {
   const { t, locale } = useLocale();
+  const label = useLabel();
   return (
     <div className="space-y-4">
       {staleNotice && (
@@ -657,7 +661,7 @@ export function OrderConfirmation({
           )}
           <div className="flex justify-between gap-2">
             <dt className="text-espresso-700">{t("order.paymentMethod")}:</dt>
-            <dd className="font-bold text-espresso-950">{paymentMethod}</dd>
+            <dd className="font-bold text-espresso-950">{label(paymentMethod)}</dd>
           </div>
           {comment && (
             <div className="flex justify-between gap-2">

@@ -121,6 +121,8 @@ async def get_current_staff_principal(
         if row is None:
             raise AppError("UNAUTHORIZED", status_code=401)
         user, membership, tenant = row
+        if int(claims.get("sv", 0)) != user.session_version:
+            raise AppError("UNAUTHORIZED", status_code=401)
         return RequestPrincipal(
             tenant_id=tenant.id,
             actor_id=user.id,

@@ -10,7 +10,10 @@ from sqlalchemy.orm import selectinload
 
 from app.core.errors import AppError
 from app.domains.audit.service import record_audit_event
-from app.domains.dispatch.models import Delivery, DeliveryItem
+from app.domains.auth.models import Role
+from app.domains.customers.models import CustomerCreditSettings, ReturnCreditPolicy
+from app.domains.dispatch.models import Delivery, DeliveryItem, Driver
+from app.domains.finance.service import lock_customer, post_return_credit
 from app.domains.orders.models import Order
 from app.domains.returns.models import (
     ReturnCondition,
@@ -38,6 +41,7 @@ def _serialize(rec: ReturnRecord) -> ReturnResponse:
         reason=rec.reason,
         rejection_reason=rec.rejection_reason,
         total_credit_amount=rec.total_credit_amount,
+        requires_financial_credit=rec.requires_financial_credit,
         approved_at=rec.approved_at,
         created_at=rec.created_at,
         items=[ReturnItemResponse.model_validate(i) for i in rec.items],
@@ -70,6 +74,30 @@ async def create_return(
             select(Order).where(Order.tenant_id == tenant_id, Order.id == delivery.order_id)
         )
     ).scalar_one()
+
+    if actor_role == Role.DRIVER.value:
+        drv_id = (
+            await db.execute(select(Driver.id).where(Driver.tenant_id == tenant_id, Driver.user_id == actor_user_id))
+        ).scalar_one_or_none()
+        if drv_id is None or delivery.driver_id != drv_id:
+            raise AppError("FORBIDDEN", status_code=403, detail="Delivery belongs to another driver")
+
+    await lock_customer(db, tenant_id=tenant_id, customer_id=order.customer_id)
+    cs = (
+        await db.execute(
+            select(CustomerCreditSettings).where(
+                CustomerCreditSettings.tenant_id == tenant_id,
+                CustomerCreditSettings.customer_id == order.customer_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if cs is not None and not cs.returns_allowed:
+        raise AppError("RETURNS_NOT_ALLOWED", status_code=422, detail="Returns are disabled for this customer")
+    policy = cs.return_credit_policy if cs else ReturnCreditPolicy.APPROVAL_REQUIRED.value
+    needs_credit = payload.requires_financial_credit and policy != ReturnCreditPolicy.NO_FINANCIAL_RETURN.value
+    net_ratio = Decimal("1")
+    if delivery.delivered_subtotal > 0 and delivery.delivered_discount > 0:
+        net_ratio = (delivery.delivered_subtotal - delivery.delivered_discount) / delivery.delivered_subtotal
 
     # Row-lock target delivery_items to prevent concurrent over-returns
     di_ids = list({it.delivery_item_id for it in payload.items})
@@ -128,7 +156,7 @@ async def create_return(
                 },
             )
         # Price is STRICTLY locked to historical delivery_item.unit_price_snapshot!
-        line_credit = _q2(line.returned_qty * di.unit_price_snapshot)
+        line_credit = _q2(line.returned_qty * di.unit_price_snapshot * net_ratio) if needs_credit else Decimal("0.00")
         total_credit += line_credit
         new_items.append(
             ReturnItem(
@@ -153,6 +181,7 @@ async def create_return(
         status=ReturnStatus.PENDING.value,
         reason=payload.reason.strip(),
         total_credit_amount=_q2(total_credit),
+        requires_financial_credit=needs_credit,
         created_by_user_id=actor_user_id,
     )
     db.add(rec)
@@ -160,6 +189,16 @@ async def create_return(
     for ni in new_items:
         ni.return_id = rec.id
         db.add(ni)
+
+    if needs_credit and policy == ReturnCreditPolicy.AUTO_ON_DELIVERY.value and rec.return_type == ReturnType.CURRENT_DELIVERY.value:
+        rec.status = ReturnStatus.APPROVED.value
+        rec.approved_by_user_id = actor_user_id
+        rec.approved_at = datetime.now(UTC)
+        await post_return_credit(
+            db, tenant_id=tenant_id, customer_id=rec.customer_id, order_id=rec.order_id,
+            delivery_id=rec.delivery_id, return_id=rec.id, credit_amount=rec.total_credit_amount,
+            actor_user_id=actor_user_id,
+        )
 
     await record_audit_event(
         db,
@@ -203,9 +242,29 @@ async def list_returns(
         stmt = stmt.where(ReturnRecord.status == status_filter)
     if customer_id:
         stmt = stmt.where(ReturnRecord.customer_id == customer_id)
-    stmt = stmt.order_by(ReturnRecord.created_at.desc())
+    stmt = stmt.order_by(ReturnRecord.created_at.desc()).limit(500)
     rows = (await db.execute(stmt)).scalars().all()
     return [_serialize(r) for r in rows]
+
+
+async def _lock_return(db: AsyncSession, tenant_id: uuid.UUID, return_id: uuid.UUID) -> ReturnRecord:
+    customer_id = (
+        await db.execute(
+            select(ReturnRecord.customer_id).where(ReturnRecord.tenant_id == tenant_id, ReturnRecord.id == return_id)
+        )
+    ).scalar_one_or_none()
+    if customer_id is None:
+        raise AppError("NOT_FOUND", status_code=404, detail="Return not found")
+    await lock_customer(db, tenant_id=tenant_id, customer_id=customer_id)
+    return (
+        await db.execute(
+            select(ReturnRecord)
+            .options(selectinload(ReturnRecord.items))
+            .where(ReturnRecord.tenant_id == tenant_id, ReturnRecord.id == return_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
 
 
 async def approve_return(
@@ -216,16 +275,7 @@ async def approve_return(
     actor_user_id: uuid.UUID,
     actor_role: str,
 ) -> ReturnResponse:
-    rec = (
-        await db.execute(
-            select(ReturnRecord)
-            .options(selectinload(ReturnRecord.items))
-            .where(ReturnRecord.tenant_id == tenant_id, ReturnRecord.id == return_id)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if rec is None:
-        raise AppError("NOT_FOUND", status_code=404, detail="Return not found")
+    rec = await _lock_return(db, tenant_id, return_id)
     if rec.status != ReturnStatus.PENDING.value:
         raise AppError(
             "RETURN_ALREADY_PROCESSED",
@@ -238,18 +288,27 @@ async def approve_return(
     rec.approved_at = datetime.now(UTC)
 
     # Post immutable RETURN_CREDIT to financial_ledger in the same transaction
-    from app.domains.finance.service import post_return_credit
-
-    await post_return_credit(
-        db,
-        tenant_id=tenant_id,
-        customer_id=rec.customer_id,
-        order_id=rec.order_id,
-        delivery_id=rec.delivery_id,
-        return_id=rec.id,
-        credit_amount=rec.total_credit_amount,
-        actor_user_id=actor_user_id,
-    )
+    policy = (
+        await db.execute(
+            select(CustomerCreditSettings.return_credit_policy).where(
+                CustomerCreditSettings.tenant_id == tenant_id,
+                CustomerCreditSettings.customer_id == rec.customer_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if policy == ReturnCreditPolicy.NO_FINANCIAL_RETURN.value:
+        rec.requires_financial_credit = False
+    if rec.requires_financial_credit:
+        await post_return_credit(
+            db,
+            tenant_id=tenant_id,
+            customer_id=rec.customer_id,
+            order_id=rec.order_id,
+            delivery_id=rec.delivery_id,
+            return_id=rec.id,
+            credit_amount=rec.total_credit_amount,
+            actor_user_id=actor_user_id,
+        )
 
     # STRICT INVARIANT: PRIOR_DELIVERY returns NEVER create positive sellable inventory movements!
     await record_audit_event(
@@ -280,16 +339,7 @@ async def reject_return(
     actor_role: str,
     reason: str,
 ) -> ReturnResponse:
-    rec = (
-        await db.execute(
-            select(ReturnRecord)
-            .options(selectinload(ReturnRecord.items))
-            .where(ReturnRecord.tenant_id == tenant_id, ReturnRecord.id == return_id)
-            .with_for_update()
-        )
-    ).scalar_one_or_none()
-    if rec is None:
-        raise AppError("NOT_FOUND", status_code=404, detail="Return not found")
+    rec = await _lock_return(db, tenant_id, return_id)
     if rec.status != ReturnStatus.PENDING.value:
         raise AppError(
             "RETURN_ALREADY_PROCESSED",

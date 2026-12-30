@@ -1,20 +1,15 @@
 from __future__ import annotations
 
-import csv
-import io
 import uuid
-from datetime import UTC, date, datetime
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-import openpyxl
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.exports import build_csv, build_pdf, build_xlsx
+from app.core.timeutil import local_day_start, tenant_today, tenant_tz
 from app.domains.customers.models import Customer
 from app.domains.dispatch.models import Delivery, DeliveryItem, Dispatch, Driver, Route
 from app.domains.finance.ar_service import compute_ar_aging
@@ -30,9 +25,12 @@ from app.domains.production.models import ProductionPlan, ProductionPlanItem, Pr
 from app.domains.products.models import Product
 from app.domains.returns.models import ReturnRecord, ReturnStatus
 
+MAX_REPORT_ROWS = 10000
+ZERO = Decimal("0.00")
 
-def _q2(v: Decimal) -> Decimal:
-    return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+def _q2(v) -> Decimal:
+    return Decimal(str(v or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 REPORT_CODES = (
@@ -49,81 +47,55 @@ REPORT_CODES = (
 )
 
 
+async def _scalar(db: AsyncSession, stmt):
+    return (await db.execute(stmt)).scalar_one()
+
+
 async def get_owner_dashboard(
     db: AsyncSession, *, tenant_id: uuid.UUID, target_date: date | None = None
 ) -> dict:
-    d = target_date or datetime.now(UTC).date()
-
-    # 1. Ordered value (non-cancelled orders for target_date)
-    ordered_row = (
+    tz = await tenant_tz(db, tenant_id)
+    d = target_date or await tenant_today(db, tenant_id)
+    live_orders = (
+        Order.tenant_id == tenant_id,
+        Order.delivery_date == d,
+        Order.status != OrderStatus.CANCELLED.value,
+    )
+    orders_count, ordered_value, ordered_cust = (
         await db.execute(
-            select(
-                func.count(Order.id),
-                func.coalesce(func.sum(Order.total_amount), 0),
-            ).where(
-                Order.tenant_id == tenant_id,
-                Order.delivery_date == d,
-                Order.status != OrderStatus.CANCELLED.value,
-            )
+            select(func.count(Order.id), func.sum(Order.total_amount), func.count(func.distinct(Order.customer_id)))
+            .where(*live_orders)
         )
     ).one()
-    orders_count = int(ordered_row[0])
-    ordered_value = _q2(Decimal(str(ordered_row[1])))
-
-    # 2. Delivered value (confirmed deliveries for orders with delivery_date == d)
-    delivered_row = (
+    deliveries_count, delivered_value = (
         await db.execute(
-            select(
-                func.count(Delivery.id),
-                func.coalesce(func.sum(Delivery.delivered_total), 0),
-            )
+            select(func.count(Delivery.id), func.sum(Delivery.delivered_total))
             .join(Order, Order.id == Delivery.order_id)
             .where(Delivery.tenant_id == tenant_id, Order.delivery_date == d)
         )
     ).one()
-    deliveries_count = int(delivered_row[0])
-    delivered_value = _q2(Decimal(str(delivered_row[1])))
-
-    # 3. Collected payments (CONFIRMED payments on target_date)
-    collected_payments = _q2(
-        Decimal(
-            str(
-                (
-                    await db.execute(
-                        select(func.coalesce(func.sum(Payment.amount), 0)).where(
-                            Payment.tenant_id == tenant_id,
-                            Payment.status == PaymentStatus.CONFIRMED.value,
-                            Payment.payment_date == d,
-                        )
-                    )
-                ).scalar_one()
-            )
-        )
+    collected = await _scalar(
+        db,
+        select(func.sum(Payment.amount)).where(
+            Payment.tenant_id == tenant_id,
+            Payment.status == PaymentStatus.CONFIRMED.value,
+            Payment.payment_date == d,
+        ),
     )
-
-    # 4. AR & Overdue AR (from immutable ledger)
+    pending_payments = await _scalar(
+        db,
+        select(func.count(Payment.id)).where(
+            Payment.tenant_id == tenant_id, Payment.status == PaymentStatus.PENDING.value
+        ),
+    )
     aging_rows = await compute_ar_aging(db, tenant_id=tenant_id, as_of_date=d)
-    total_ar = _q2(sum((max(Decimal("0.00"), r.balance) for r in aging_rows), Decimal("0.00")))
-    overdue_ar = _q2(sum((r.total_overdue for r in aging_rows), Decimal("0.00")))
-    advances = _q2(sum((r.advance_balance for r in aging_rows), Decimal("0.00")))
-
-    # 5. Cash with drivers (WITH_DRIVER)
-    cash_with_drivers = _q2(
-        Decimal(
-            str(
-                (
-                    await db.execute(
-                        select(func.coalesce(func.sum(CashCollection.amount), 0)).where(
-                            CashCollection.tenant_id == tenant_id,
-                            CashCollection.status == CashCollectionStatus.WITH_DRIVER.value,
-                        )
-                    )
-                ).scalar_one()
-            )
-        )
+    cash = await _scalar(
+        db,
+        select(func.sum(CashCollection.amount)).where(
+            CashCollection.tenant_id == tenant_id,
+            CashCollection.status == CashCollectionStatus.WITH_DRIVER.value,
+        ),
     )
-
-    # 6. Production Plan vs Actual for target_date
     plan_row = (
         await db.execute(
             select(
@@ -139,62 +111,51 @@ async def get_owner_dashboard(
             )
         )
     ).one()
-
-    # 7. Missing active shops count
-    active_cust_count = int(
-        (
-            await db.execute(
-                select(func.count(Customer.id)).where(
-                    Customer.tenant_id == tenant_id, Customer.is_active.is_(True)
-                )
-            )
-        ).scalar_one()
+    active_cust = await _scalar(
+        db,
+        select(func.count(Customer.id)).where(
+            Customer.tenant_id == tenant_id, Customer.is_active.is_(True), Customer.archived_at.is_(None)
+        ),
     )
-    ordered_cust_count = int(
-        (
-            await db.execute(
-                select(func.count(func.distinct(Order.customer_id))).where(
-                    Order.tenant_id == tenant_id,
-                    Order.delivery_date == d,
-                    Order.status != OrderStatus.CANCELLED.value,
-                )
-            )
-        ).scalar_one()
+    returns_value = await _scalar(
+        db,
+        select(func.sum(ReturnRecord.total_credit_amount)).where(
+            ReturnRecord.tenant_id == tenant_id,
+            ReturnRecord.status == ReturnStatus.APPROVED.value,
+            ReturnRecord.approved_at >= local_day_start(d, tz),
+            ReturnRecord.approved_at < local_day_start(d + timedelta(days=1), tz),
+        ),
     )
-
-    # 8. Approved returns on target_date
-    approved_returns_value = _q2(
-        Decimal(
-            str(
-                (
-                    await db.execute(
-                        select(func.coalesce(func.sum(ReturnRecord.total_credit_amount), 0)).where(
-                            ReturnRecord.tenant_id == tenant_id,
-                            ReturnRecord.status == ReturnStatus.APPROVED.value,
-                        )
-                    )
-                ).scalar_one()
-            )
-        )
-    )
-
     return {
         "date": d.isoformat(),
         "currency": "KZT",
-        "orders_count": orders_count,
-        "ordered_value": str(ordered_value),
-        "deliveries_count": deliveries_count,
-        "delivered_value": str(delivered_value),
-        "collected_payments": str(collected_payments),
-        "approved_returns_value": str(approved_returns_value),
-        "total_ar": str(total_ar),
-        "overdue_ar": str(overdue_ar),
-        "customer_advances": str(advances),
-        "cash_with_drivers": str(cash_with_drivers),
+        "orders_count": int(orders_count),
+        "ordered_value": str(_q2(ordered_value)),
+        "deliveries_count": int(deliveries_count),
+        "delivered_value": str(_q2(delivered_value)),
+        "collected_payments": str(_q2(collected)),
+        "pending_payments_count": int(pending_payments),
+        "approved_returns_value": str(_q2(returns_value)),
+        "total_ar": str(_q2(sum((max(ZERO, r.balance) for r in aging_rows), ZERO))),
+        "overdue_ar": str(_q2(sum((r.total_overdue for r in aging_rows), ZERO))),
+        "customer_advances": str(_q2(sum((r.advance_balance for r in aging_rows), ZERO))),
+        "cash_with_drivers": str(_q2(cash)),
         "production_planned_qty": str(Decimal(str(plan_row[0]))),
         "production_good_qty": str(Decimal(str(plan_row[1]))),
         "production_defect_qty": str(Decimal(str(plan_row[2]))),
-        "missing_shops_count": max(0, active_cust_count - ordered_cust_count),
+        "missing_shops_count": max(0, int(active_cust) - int(ordered_cust)),
+    }
+
+
+def _report(code: str, title: str, columns: list[str], rows: list[dict], d_from: date, d_to: date) -> dict:
+    return {
+        "report_code": code,
+        "title": title,
+        "date_from": d_from.isoformat(),
+        "date_to": d_to.isoformat(),
+        "columns": columns,
+        "rows": rows[:MAX_REPORT_ROWS],
+        "truncated": len(rows) > MAX_REPORT_ROWS,
     }
 
 
@@ -206,377 +167,267 @@ async def run_report(
     date_from: date | None = None,
     date_to: date | None = None,
     customer_id: uuid.UUID | None = None,
+    route_id: uuid.UUID | None = None,
+    driver_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None,
 ) -> dict:
     if report_code not in REPORT_CODES:
         raise AppError("UNKNOWN_REPORT", status_code=404, detail=f"Unknown report: {report_code}")
 
-    today = datetime.now(UTC).date()
-    d_from = date_from or date(today.year, today.month, 1)
+    today = await tenant_today(db, tenant_id)
+    tz = await tenant_tz(db, tenant_id)
     d_to = date_to or today
+    d_from = date_from or d_to.replace(day=1)
+    if d_from > d_to:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="date_from is after date_to")
+    if (d_to - d_from).days > 731:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Report period cannot exceed 2 years")
+    ts_from = local_day_start(d_from, tz)
+    ts_to = local_day_start(d_to + timedelta(days=1), tz)
+
+    def out(title, cols, rows):
+        return _report(report_code, title, cols, rows, d_from, d_to)
+
+    order_filters = [Order.tenant_id == tenant_id, Order.delivery_date >= d_from, Order.delivery_date <= d_to]
+    if customer_id:
+        order_filters.append(Order.customer_id == customer_id)
+    if route_id:
+        order_filters.append(Order.route_id == route_id)
+
+    async def shop_names() -> dict[uuid.UUID, str]:
+        return dict((await db.execute(select(Customer.id, Customer.shop_name).where(Customer.tenant_id == tenant_id))).all())
 
     if report_code == "owner_daily":
         dash = await get_owner_dashboard(db, tenant_id=tenant_id, target_date=d_to)
-        return {
-            "report_code": report_code,
-            "title": f"Owner Daily Summary ({d_to.isoformat()})",
-            "columns": ["Metric", "Value"],
-            "rows": [{"Metric": k, "Value": str(v)} for k, v in dash.items()],
-        }
+        return _report(report_code, f"Owner Daily Summary ({d_to.isoformat()})", ["Metric", "Value"],
+                       [{"Metric": k, "Value": str(v)} for k, v in dash.items()], d_to, d_to)
 
     if report_code == "customers":
-        aging = await compute_ar_aging(db, tenant_id=tenant_id, as_of_date=d_to)
-        rows = [
-            {
-                "shop_name": r.shop_name,
-                "phone": r.phone,
-                "balance": str(r.balance),
-                "total_overdue": str(r.total_overdue),
-                "advance_balance": str(r.advance_balance),
-                "max_days_overdue": r.max_days_overdue,
-            }
-            for r in aging
-        ]
-        return {
-            "report_code": report_code,
-            "title": "Customer Sales & Balance Report",
-            "columns": ["shop_name", "phone", "balance", "total_overdue", "advance_balance", "max_days_overdue"],
-            "rows": rows,
+        aging = await compute_ar_aging(db, tenant_id=tenant_id, customer_id=customer_id, as_of_date=d_to)
+        sales = {
+            cid: (cnt, total)
+            for cid, cnt, total in (
+                await db.execute(
+                    select(Order.customer_id, func.count(Delivery.id), func.sum(Delivery.delivered_total))
+                    .join(Delivery, Delivery.order_id == Order.id)
+                    .where(*order_filters)
+                    .group_by(Order.customer_id)
+                )
+            ).all()
         }
+        rows = []
+        for r in aging:
+            if route_id and r.customer_id not in sales:
+                continue
+            cnt, total = sales.get(r.customer_id, (0, 0))
+            rows.append({
+                "shop_name": r.shop_name, "phone": r.phone, "deliveries_count": cnt,
+                "sales_total": str(_q2(total)), "balance": str(r.balance),
+                "total_overdue": str(r.total_overdue), "advance_balance": str(r.advance_balance),
+                "max_days_overdue": r.max_days_overdue,
+            })
+        rows.sort(key=lambda x: Decimal(x["sales_total"]), reverse=True)
+        return out("Customer Sales & Balance Report",
+                   ["shop_name", "phone", "deliveries_count", "sales_total", "balance", "total_overdue",
+                    "advance_balance", "max_days_overdue"], rows)
 
     if report_code == "products":
+        stmt = (
+            select(DeliveryItem)
+            .join(Delivery, Delivery.id == DeliveryItem.delivery_id)
+            .join(Order, Order.id == Delivery.order_id)
+            .where(DeliveryItem.tenant_id == tenant_id, *order_filters)
+        )
+        if product_id:
+            stmt = stmt.where(DeliveryItem.product_id == product_id)
+        if driver_id:
+            stmt = stmt.where(Delivery.driver_id == driver_id)
+        agg: dict[uuid.UUID, dict] = {}
+        for di in (await db.execute(stmt)).scalars():
+            b = agg.setdefault(di.product_id, {"qty": Decimal("0"), "rev": ZERO, "cost": ZERO, "ok": True})
+            b["qty"] += di.delivered_qty
+            b["rev"] += di.line_total
+            if di.cost_price_snapshot is None:
+                b["ok"] = False
+            else:
+                b["cost"] += di.delivered_qty * di.cost_price_snapshot
         prods = {
             p.id: p
-            for p in (
-                await db.execute(select(Product).where(Product.tenant_id == tenant_id))
-            ).scalars().all()
+            for p in (await db.execute(select(Product).where(Product.tenant_id == tenant_id))).scalars()
         }
-        deliv_items = (
-            await db.execute(
-                select(DeliveryItem)
-                .join(Delivery, Delivery.id == DeliveryItem.delivery_id)
-                .join(Order, Order.id == Delivery.order_id)
-                .where(
-                    DeliveryItem.tenant_id == tenant_id,
-                    Order.delivery_date >= d_from,
-                    Order.delivery_date <= d_to,
-                )
-            )
-        ).scalars().all()
-
-        agg: dict[uuid.UUID, dict] = {}
-        for di in deliv_items:
-            bucket = agg.setdefault(
-                di.product_id,
-                {"qty": Decimal("0"), "rev": Decimal("0.00"), "cost": Decimal("0.00"), "has_all_cost": True},
-            )
-            bucket["qty"] += di.delivered_qty
-            bucket["rev"] = _q2(bucket["rev"] + di.line_total)
-            if di.cost_price_snapshot is None:
-                bucket["has_all_cost"] = False
-            else:
-                bucket["cost"] = _q2(bucket["cost"] + di.delivered_qty * di.cost_price_snapshot)
-
-        rows = []
-        for pid, data in agg.items():
-            p = prods.get(pid)
-            margin = str(_q2(data["rev"] - data["cost"])) if data["has_all_cost"] else None
-            rows.append(
-                {
-                    "sku": p.sku if p else str(pid),
-                    "product_name": p.name_ru if p else "",
-                    "delivered_qty": str(data["qty"]),
-                    "delivered_revenue": str(data["rev"]),
-                    "estimated_gross_margin": margin if margin is not None else "N/A (missing cost snapshot)",
-                }
-            )
-        return {
-            "report_code": report_code,
-            "title": "Products Performance & Gross Margin Report",
-            "columns": ["sku", "product_name", "delivered_qty", "delivered_revenue", "estimated_gross_margin"],
-            "rows": rows,
-        }
+        rows = [
+            {
+                "sku": prods[pid].sku if pid in prods else str(pid),
+                "product_name": prods[pid].name_ru if pid in prods else "",
+                "delivered_qty": str(b["qty"]),
+                "delivered_revenue": str(_q2(b["rev"])),
+                "estimated_gross_margin": str(_q2(b["rev"] - b["cost"])) if b["ok"] else "N/A (missing cost snapshot)",
+            }
+            for pid, b in agg.items()
+        ]
+        return out("Products Performance & Gross Margin Report",
+                   ["sku", "product_name", "delivered_qty", "delivered_revenue", "estimated_gross_margin"], rows)
 
     if report_code == "routes":
-        routes = (
-            await db.execute(select(Route).where(Route.tenant_id == tenant_id))
-        ).scalars().all()
-        rows = []
-        for rt in routes:
-            cnt_sum = (
+        rstmt = select(Route).where(Route.tenant_id == tenant_id).order_by(Route.code)
+        if route_id:
+            rstmt = rstmt.where(Route.id == route_id)
+        stats = {
+            rid: (cnt, total, delivered)
+            for rid, cnt, total, delivered in (
                 await db.execute(
-                    select(
-                        func.count(Order.id),
-                        func.coalesce(func.sum(Order.total_amount), 0),
-                    ).where(
-                        Order.tenant_id == tenant_id,
-                        Order.route_id == rt.id,
-                        Order.delivery_date >= d_from,
-                        Order.delivery_date <= d_to,
-                    )
+                    select(Order.route_id, func.count(Order.id), func.sum(Order.total_amount),
+                           func.sum(Delivery.delivered_total))
+                    .outerjoin(Delivery, Delivery.order_id == Order.id)
+                    .where(*order_filters, Order.status != OrderStatus.CANCELLED.value)
+                    .group_by(Order.route_id)
                 )
-            ).one()
-            rows.append(
-                {
-                    "route_code": rt.code,
-                    "route_name": rt.name,
-                    "orders_count": int(cnt_sum[0]),
-                    "ordered_total": str(_q2(Decimal(str(cnt_sum[1])))),
-                }
-            )
-        return {
-            "report_code": report_code,
-            "title": "Routes Report",
-            "columns": ["route_code", "route_name", "orders_count", "ordered_total"],
-            "rows": rows,
+            ).all()
         }
+        rows = []
+        for rt in (await db.execute(rstmt)).scalars():
+            cnt, total, delivered = stats.get(rt.id, (0, 0, 0))
+            rows.append({"route_code": rt.code, "route_name": rt.name, "orders_count": cnt,
+                         "ordered_total": str(_q2(total)), "delivered_total": str(_q2(delivered))})
+        return out("Routes Report", ["route_code", "route_name", "orders_count", "ordered_total", "delivered_total"], rows)
 
     if report_code == "drivers":
-        drivers = (
-            await db.execute(select(Driver).where(Driver.tenant_id == tenant_id))
-        ).scalars().all()
-        rows = []
-        for drv in drivers:
-            d_cnt = int(
-                (
-                    await db.execute(
-                        select(func.count(Delivery.id)).where(
-                            Delivery.tenant_id == tenant_id, Delivery.driver_id == drv.id
-                        )
-                    )
-                ).scalar_one()
-            )
-            cash_held = _q2(
-                Decimal(
-                    str(
-                        (
-                            await db.execute(
-                                select(func.coalesce(func.sum(CashCollection.amount), 0)).where(
-                                    CashCollection.tenant_id == tenant_id,
-                                    CashCollection.driver_id == drv.id,
-                                    CashCollection.status == CashCollectionStatus.WITH_DRIVER.value,
-                                )
-                            )
-                        ).scalar_one()
-                    )
-                )
-            )
-            disp_cnt = int(
-                (
-                    await db.execute(
-                        select(func.count(Dispatch.id)).where(
-                            Dispatch.tenant_id == tenant_id, Dispatch.driver_id == drv.id
-                        )
-                    )
-                ).scalar_one()
-            )
-            rows.append(
-                {
-                    "driver_name": drv.full_name,
-                    "phone": drv.phone,
-                    "dispatches_count": disp_cnt,
-                    "deliveries_count": d_cnt,
-                    "cash_with_driver": str(cash_held),
-                }
-            )
-        return {
-            "report_code": report_code,
-            "title": "Drivers & Cash Custody Report",
-            "columns": ["driver_name", "phone", "dispatches_count", "deliveries_count", "cash_with_driver"],
-            "rows": rows,
+        dstmt = select(Driver).where(Driver.tenant_id == tenant_id).order_by(Driver.full_name)
+        if driver_id:
+            dstmt = dstmt.where(Driver.id == driver_id)
+        disp = dict((await db.execute(
+            select(Dispatch.driver_id, func.count(Dispatch.id))
+            .where(Dispatch.tenant_id == tenant_id, Dispatch.delivery_date.between(d_from, d_to))
+            .group_by(Dispatch.driver_id)
+        )).all())
+        deliv = {
+            k: (c, t)
+            for k, c, t in (await db.execute(
+                select(Delivery.driver_id, func.count(Delivery.id), func.sum(Delivery.delivered_total))
+                .join(Order, Order.id == Delivery.order_id)
+                .where(Delivery.tenant_id == tenant_id, *order_filters)
+                .group_by(Delivery.driver_id)
+            )).all()
         }
+        collected = dict((await db.execute(
+            select(CashCollection.driver_id, func.sum(CashCollection.amount))
+            .where(CashCollection.tenant_id == tenant_id,
+                   CashCollection.status != CashCollectionStatus.CANCELLED.value,
+                   CashCollection.collected_at >= ts_from, CashCollection.collected_at < ts_to)
+            .group_by(CashCollection.driver_id)
+        )).all())
+        held = dict((await db.execute(
+            select(CashCollection.driver_id, func.sum(CashCollection.amount))
+            .where(CashCollection.tenant_id == tenant_id,
+                   CashCollection.status == CashCollectionStatus.WITH_DRIVER.value)
+            .group_by(CashCollection.driver_id)
+        )).all())
+        rows = [
+            {
+                "driver_name": d.full_name, "phone": d.phone, "dispatches_count": disp.get(d.id, 0),
+                "deliveries_count": deliv.get(d.id, (0, 0))[0],
+                "delivered_total": str(_q2(deliv.get(d.id, (0, 0))[1])),
+                "cash_collected": str(_q2(collected.get(d.id))),
+                "cash_with_driver": str(_q2(held.get(d.id))),
+            }
+            for d in (await db.execute(dstmt)).scalars()
+        ]
+        return out("Drivers & Cash Custody Report",
+                   ["driver_name", "phone", "dispatches_count", "deliveries_count", "delivered_total",
+                    "cash_collected", "cash_with_driver"], rows)
+
+    names = await shop_names() if report_code in ("returns", "payments", "order_history", "reconciliation_act") else {}
 
     if report_code == "returns":
-        rets = (
-            await db.execute(
-                select(ReturnRecord)
-                .where(ReturnRecord.tenant_id == tenant_id)
-                .order_by(ReturnRecord.created_at.desc())
-            )
-        ).scalars().all()
+        stmt = select(ReturnRecord).where(
+            ReturnRecord.tenant_id == tenant_id, ReturnRecord.created_at >= ts_from, ReturnRecord.created_at < ts_to
+        )
+        if customer_id:
+            stmt = stmt.where(ReturnRecord.customer_id == customer_id)
+        rets = (await db.execute(stmt.order_by(ReturnRecord.created_at.desc()).limit(MAX_REPORT_ROWS + 1))).scalars()
         rows = [
-            {
-                "return_number": r.return_number,
-                "return_type": r.return_type,
-                "status": r.status,
-                "reason": r.reason,
-                "total_credit_amount": str(r.total_credit_amount),
-                "created_at": r.created_at.isoformat(),
-            }
+            {"return_number": r.return_number, "shop_name": names.get(r.customer_id, ""), "return_type": r.return_type,
+             "status": r.status, "reason": r.reason, "total_credit_amount": str(r.total_credit_amount),
+             "created_at": r.created_at.astimezone(tz).strftime("%Y-%m-%d %H:%M")}
             for r in rets
         ]
-        return {
-            "report_code": report_code,
-            "title": "Returns Analysis Report",
-            "columns": ["return_number", "return_type", "status", "reason", "total_credit_amount", "created_at"],
-            "rows": rows,
-        }
+        return out("Returns Analysis Report",
+                   ["return_number", "shop_name", "return_type", "status", "reason", "total_credit_amount", "created_at"], rows)
 
     if report_code == "payments":
-        pays = (
-            await db.execute(
-                select(Payment)
-                .where(
-                    Payment.tenant_id == tenant_id,
-                    Payment.payment_date >= d_from,
-                    Payment.payment_date <= d_to,
-                )
-                .order_by(Payment.payment_date.desc())
-            )
-        ).scalars().all()
+        stmt = select(Payment).where(Payment.tenant_id == tenant_id, Payment.payment_date.between(d_from, d_to))
+        if customer_id:
+            stmt = stmt.where(Payment.customer_id == customer_id)
+        pays = (await db.execute(stmt.order_by(Payment.payment_date.desc()).limit(MAX_REPORT_ROWS + 1))).scalars()
         rows = [
-            {
-                "payment_number": p.payment_number,
-                "payment_date": p.payment_date.isoformat(),
-                "method": p.method,
-                "status": p.status,
-                "amount": str(p.amount),
-            }
+            {"payment_number": p.payment_number, "shop_name": names.get(p.customer_id, ""),
+             "payment_date": p.payment_date.isoformat(), "method": p.method, "status": p.status, "amount": str(p.amount)}
             for p in pays
         ]
-        return {
-            "report_code": report_code,
-            "title": "Payments Register",
-            "columns": ["payment_number", "payment_date", "method", "status", "amount"],
-            "rows": rows,
-        }
+        return out("Payments Register", ["payment_number", "shop_name", "payment_date", "method", "status", "amount"], rows)
 
     if report_code == "debt_aging":
-        aging = await compute_ar_aging(db, tenant_id=tenant_id, as_of_date=d_to)
-        rows = [
-            {
-                "shop_name": r.shop_name,
-                "balance": str(r.balance),
-                "not_due": str(r.not_due),
-                "overdue_1_7": str(r.overdue_1_7),
-                "overdue_8_14": str(r.overdue_8_14),
-                "overdue_15_30": str(r.overdue_15_30),
-                "overdue_31_plus": str(r.overdue_31_plus),
-                "total_overdue": str(r.total_overdue),
-            }
-            for r in aging
-        ]
-        return {
-            "report_code": report_code,
-            "title": f"Debt & FIFO Aging Report ({d_to.isoformat()})",
-            "columns": [
-                "shop_name",
-                "balance",
-                "not_due",
-                "overdue_1_7",
-                "overdue_8_14",
-                "overdue_15_30",
-                "overdue_31_plus",
-                "total_overdue",
-            ],
-            "rows": rows,
-        }
+        aging = await compute_ar_aging(db, tenant_id=tenant_id, customer_id=customer_id, as_of_date=d_to)
+        cols = ["shop_name", "balance", "not_due", "overdue_1_7", "overdue_8_14", "overdue_15_30",
+                "overdue_31_plus", "total_overdue"]
+        rows = [{c: str(getattr(r, c)) for c in cols} for r in aging]
+        return out(f"Debt & FIFO Aging Report ({d_to.isoformat()})", cols, rows)
 
     if report_code == "reconciliation_act":
-        stmt = select(FinancialLedgerEntry).where(
-            FinancialLedgerEntry.tenant_id == tenant_id,
-            FinancialLedgerEntry.effective_date >= d_from,
-            FinancialLedgerEntry.effective_date <= d_to,
-        )
-        if customer_id is not None:
-            stmt = stmt.where(FinancialLedgerEntry.customer_id == customer_id)
-        entries = (
-            await db.execute(
-                stmt.order_by(
-                    FinancialLedgerEntry.effective_date.asc(), FinancialLedgerEntry.entry_seq.asc()
-                )
-            )
-        ).scalars().all()
-        rows = [
-            {
-                "effective_date": e.effective_date.isoformat(),
-                "entry_seq": e.entry_seq,
-                "operation_type": e.operation_type,
-                "amount_signed": str(e.amount_signed),
-                "balance_after": str(e.balance_after),
-                "reason": e.reason,
-            }
-            for e in entries
-        ]
-        return {
-            "report_code": report_code,
-            "title": "Management Reconciliation Act (Ledger)",
-            "columns": ["effective_date", "entry_seq", "operation_type", "amount_signed", "balance_after", "reason"],
-            "rows": rows,
-        }
+        base = [FinancialLedgerEntry.tenant_id == tenant_id]
+        if customer_id:
+            base.append(FinancialLedgerEntry.customer_id == customer_id)
+        opening = _q2(await _scalar(
+            db, select(func.sum(FinancialLedgerEntry.amount_signed)).where(*base, FinancialLedgerEntry.effective_date < d_from)
+        ))
+        entries = (await db.execute(
+            select(FinancialLedgerEntry)
+            .where(*base, FinancialLedgerEntry.effective_date.between(d_from, d_to))
+            .order_by(FinancialLedgerEntry.effective_date, FinancialLedgerEntry.created_at, FinancialLedgerEntry.entry_seq)
+            .limit(MAX_REPORT_ROWS + 1)
+        )).scalars().all()
+        running = opening
+        rows = [{"effective_date": d_from.isoformat(), "shop_name": names.get(customer_id, ""), "entry_seq": "",
+                 "operation_type": "OPENING", "amount_signed": "", "balance_after": str(opening), "reason": ""}]
+        for e in entries:
+            running += e.amount_signed
+            rows.append({"effective_date": e.effective_date.isoformat(), "shop_name": names.get(e.customer_id, ""),
+                         "entry_seq": e.entry_seq, "operation_type": e.operation_type,
+                         "amount_signed": str(e.amount_signed), "balance_after": str(_q2(running)), "reason": e.reason})
+        rows.append({"effective_date": d_to.isoformat(), "shop_name": names.get(customer_id, ""), "entry_seq": "",
+                     "operation_type": "CLOSING", "amount_signed": "", "balance_after": str(_q2(running)), "reason": ""})
+        return out("Management Reconciliation Act (Ledger)",
+                   ["effective_date", "shop_name", "entry_seq", "operation_type", "amount_signed", "balance_after", "reason"],
+                   rows)
 
-    # order_history
-    orders = (
-        await db.execute(
-            select(Order)
-            .where(
-                Order.tenant_id == tenant_id,
-                Order.delivery_date >= d_from,
-                Order.delivery_date <= d_to,
-            )
-            .order_by(Order.delivery_date.desc(), Order.created_at.desc())
-        )
-    ).scalars().all()
+    orders = (await db.execute(
+        select(Order).where(*order_filters)
+        .order_by(Order.delivery_date.desc(), Order.created_at.desc()).limit(MAX_REPORT_ROWS + 1)
+    )).scalars()
     rows = [
-        {
-            "order_number": o.order_number,
-            "delivery_date": o.delivery_date.isoformat(),
-            "status": o.status,
-            "payment_method": o.payment_method,
-            "total_amount": str(o.total_amount),
-            "revision_number": o.revision_number,
-        }
+        {"order_number": o.order_number, "shop_name": names.get(o.customer_id, ""),
+         "delivery_date": o.delivery_date.isoformat(), "status": o.status, "payment_status": o.payment_status,
+         "payment_method": o.payment_method, "total_amount": str(o.total_amount), "revision_number": o.revision_number}
         for o in orders
     ]
-    return {
-        "report_code": report_code,
-        "title": "Order History Report",
-        "columns": ["order_number", "delivery_date", "status", "payment_method", "total_amount", "revision_number"],
-        "rows": rows,
-    }
+    return out("Order History Report",
+               ["order_number", "shop_name", "delivery_date", "status", "payment_status", "payment_method",
+                "total_amount", "revision_number"], rows)
+
+
+def _table(report: dict) -> list[list]:
+    return [[r.get(c, "") for c in report["columns"]] for r in report["rows"]]
 
 
 def export_report_xlsx(report: dict) -> bytes:
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = report["report_code"][:31]
-    cols = report["columns"]
-    ws.append(cols)
-    for r in report["rows"]:
-        ws.append([r.get(c, "") for c in cols])
-    buf = io.BytesIO()
-    wb.save(buf)
-    return buf.getvalue()
+    return build_xlsx(report["columns"], _table(report), title=report["report_code"])
 
 
 def export_report_csv(report: dict) -> bytes:
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=report["columns"])
-    writer.writeheader()
-    for r in report["rows"]:
-        writer.writerow({c: r.get(c, "") for c in report["columns"]})
-    return buf.getvalue().encode("utf-8")
+    return build_csv(report["columns"], _table(report))
 
 
 def export_report_pdf(report: dict) -> bytes:
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4))
-    styles = getSampleStyleSheet()
-    cols = report["columns"]
-    elements = [Paragraph(f"TandyrOpt — {report['title']}", styles["Heading2"]), Spacer(1, 10)]
-    data = [cols] + [[str(r.get(c, ""))[:40] for c in cols] for r in report["rows"]]
-    if len(data) == 1:
-        data.append(["(no rows)"] + [""] * (len(cols) - 1))
-    t = Table(data, repeatRows=1)
-    t.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#78350F")),
-                ("TEXTCOLOR", (0, 0), (-1, 0), colors.whitesmoke),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
-                ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ]
-        )
-    )
-    elements.append(t)
-    doc.build(elements)
-    return buf.getvalue()
+    rows = _table(report) or [["(no rows)"] + [""] * (len(report["columns"]) - 1)]
+    return build_pdf(f"TandyrOpt — {report['title']}", report["columns"], rows,
+                     subtitle=f"{report.get('date_from', '')} — {report.get('date_to', '')}", wide=True)

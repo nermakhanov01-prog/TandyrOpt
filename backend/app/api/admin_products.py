@@ -29,6 +29,14 @@ READ_CATALOG_ROLES = (
     Role.ACCOUNTANT,
 )
 WRITE_CATALOG_ROLES = (Role.OWNER, Role.ADMIN)
+COST_ROLES = (Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)
+
+
+def _product_view(row, principal: RequestPrincipal) -> ProductResponse:
+    resp = ProductResponse.model_validate(row)
+    if principal.role not in COST_ROLES:
+        resp.cost_price = None
+    return resp
 
 
 @router.get("/product-categories", response_model=list[ProductCategoryResponse])
@@ -96,7 +104,7 @@ async def list_products(
         search=search,
         include_archived=include_archived,
     )
-    return [ProductResponse.model_validate(r) for r in rows]
+    return [_product_view(r, principal) for r in rows]
 
 
 @router.get("/products/{product_id}", response_model=ProductResponse)
@@ -108,7 +116,7 @@ async def get_product(
     row = await product_service.get_product(
         db, tenant_id=principal.tenant_id, product_id=product_id
     )
-    return ProductResponse.model_validate(row)
+    return _product_view(row, principal)
 
 
 @router.post("/products", response_model=ProductResponse, status_code=201)

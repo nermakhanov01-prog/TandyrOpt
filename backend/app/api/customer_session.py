@@ -11,6 +11,7 @@ from app.core.deps import (
     get_current_customer_principal,
     require_customer_step_up,
 )
+from app.core.middleware import client_ip
 from app.core.security import create_csrf_token, verify_csrf_token
 from app.domains.customers import service as customer_service
 from app.domains.customers.schemas import (
@@ -35,7 +36,7 @@ async def create_customer_session(
     session_jwt, csrf_token, profile = await customer_service.exchange_personal_link_token(
         db,
         raw_token=payload.token,
-        ip_address=request.client.host if request.client else None,
+        ip_address=client_ip(request),
         request_id=getattr(request.state, "request_id", None),
     )
     max_age = settings.customer_session_expire_hours * 3600
@@ -142,6 +143,46 @@ async def customer_financial_access_check(
 ) -> dict[str, str]:
     """Step-up guarded check (Stage 8 attaches live ledger statement behind this guard)."""
     return {"status": "granted", "customer_id": str(principal.customer_id)}
+
+
+@router.get("/statement")
+async def customer_statement(
+    principal: CustomerPrincipal = Depends(require_customer_step_up),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.domains.finance.ar_service import compute_ar_aging
+    from app.domains.finance.models import FinancialLedgerEntry
+
+    rows = await compute_ar_aging(db, tenant_id=principal.tenant_id, customer_id=principal.customer_id)
+    entries = (
+        await db.execute(
+            select(FinancialLedgerEntry)
+            .where(
+                FinancialLedgerEntry.tenant_id == principal.tenant_id,
+                FinancialLedgerEntry.customer_id == principal.customer_id,
+            )
+            .order_by(FinancialLedgerEntry.entry_seq.desc())
+            .limit(100)
+        )
+    ).scalars().all()
+    r = rows[0] if rows else None
+    return {
+        "balance": str(r.balance) if r else "0.00",
+        "total_overdue": str(r.total_overdue) if r else "0.00",
+        "next_due_date": r.next_due_date.isoformat() if r and r.next_due_date else None,
+        "next_due_amount": str(r.next_due_amount) if r else "0.00",
+        "entries": [
+            {
+                "id": str(e.id),
+                "operation_type": e.operation_type,
+                "amount": str(e.amount_signed),
+                "balance_after": str(e.balance_after),
+                "effective_date": e.effective_date.isoformat(),
+                "due_date": e.due_date.isoformat() if e.due_date else None,
+            }
+            for e in entries
+        ],
+    }
 
 
 @router.post("/logout")

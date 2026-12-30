@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { homeForRole } from "@/lib/roles";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { ChefHat, Lock } from "lucide-react";
@@ -21,6 +23,7 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 
 export default function LoginPage() {
   const router = useRouter();
+  const qc = useQueryClient();
   const { locale, t } = useLocale();
   const [serverError, setServerError] = useState<string | null>(null);
 
@@ -33,14 +36,14 @@ export default function LoginPage() {
     defaultValues: {
       email: "",
       password: "",
-      tenant_slug: "han-nan",
+      tenant_slug: "",
     },
   });
 
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
     try {
-      await apiFetch<AuthenticatedUser>("/v1/auth/login", {
+      const user = await apiFetch<AuthenticatedUser>("/v1/auth/login", {
         method: "POST",
         locale,
         body: JSON.stringify({
@@ -49,7 +52,9 @@ export default function LoginPage() {
           tenant_slug: values.tenant_slug?.trim() || undefined,
         }),
       });
-      router.push("/admin/products");
+      qc.clear();
+      qc.setQueryData(["auth", "me"], user);
+      router.replace(homeForRole(user.role));
     } catch (err) {
       if (err instanceof ApiClientError) {
         setServerError(err.message);

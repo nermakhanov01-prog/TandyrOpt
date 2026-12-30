@@ -97,6 +97,12 @@ class Customer(Base):
             name="valid_payment_type",
         ),
         CheckConstraint("payment_term_days >= 0 AND payment_term_days <= 365", name="valid_term_days"),
+        ForeignKeyConstraint(
+            ["tenant_id", "default_route_id"],
+            ["routes.tenant_id", "routes.id"],
+            name="fk_customers_tenant_route",
+            ondelete="RESTRICT",
+        ),
         Index("ix_customers_tenant_active_shop", "tenant_id", "is_active", "shop_name"),
         Index("ix_customers_tenant_phone", "tenant_id", "phone_normalized"),
     )
@@ -126,6 +132,7 @@ class Customer(Base):
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cooperation_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     comment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    locale: Mapped[str | None] = mapped_column(String(5), nullable=True)
     step_up_pin_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
@@ -161,6 +168,12 @@ class CustomerLocation(Base):
             ["customers.tenant_id", "customers.id"],
             name="fk_customer_locations_tenant_customer",
             ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "route_id"],
+            ["routes.tenant_id", "routes.id"],
+            name="fk_customer_locations_tenant_route",
+            ondelete="RESTRICT",
         ),
         Index("ix_customer_locations_tenant_customer", "tenant_id", "customer_id"),
     )

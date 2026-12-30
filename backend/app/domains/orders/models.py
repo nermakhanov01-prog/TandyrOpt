@@ -74,6 +74,18 @@ class Order(Base):
             name="fk_orders_tenant_quote",
             ondelete="SET NULL",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "route_id"],
+            ["routes.tenant_id", "routes.id"],
+            name="fk_orders_tenant_route",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "shift_id"],
+            ["production_shifts.tenant_id", "production_shifts.id"],
+            name="fk_orders_tenant_shift",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(
             "status IN ('DRAFT','SUBMITTED','CONFIRMED','IN_PRODUCTION','READY','DISPATCHED','PARTIALLY_DELIVERED','DELIVERED','CANCELLED')",
             name="orders_valid_status",
@@ -133,6 +145,9 @@ class Order(Base):
         Numeric(14, 2), nullable=False, default=Decimal("0.00")
     )
     total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    delivery_fee_rule_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    free_delivery_threshold_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    credit_warning: Mapped[str | None] = mapped_column(Text, nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="KZT")
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     is_post_cutoff_modified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

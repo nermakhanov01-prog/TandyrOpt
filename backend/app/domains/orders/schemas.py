@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from app.core.types import PositiveQty
 from app.domains.orders.models import OrderPaymentStatus, OrderSource, OrderStatus
 from app.domains.pricing.models import PriceSource
 from app.domains.products.models import ProductUnit
@@ -79,7 +80,7 @@ class CustomerCatalogResponse(BaseModel):
 
 class OrderItemInput(BaseModel):
     product_id: uuid.UUID
-    qty: Decimal = Field(gt=Decimal("0"))
+    qty: PositiveQty
 
 
 class CustomerOrderCreate(BaseModel):
@@ -113,6 +114,7 @@ class OrderItemResponse(BaseModel):
     product_name_kk_snapshot: str
     unit_snapshot: ProductUnit
     ordered_qty: Decimal
+    allocated_qty: Decimal | None = None
     unit_price: Decimal
     discount_amount: Decimal
     line_total: Decimal
@@ -153,6 +155,8 @@ class OrderResponse(BaseModel):
     revision_number: int
     source: OrderSource
     can_customer_edit: bool = False
+    requires_credit_approval: bool = False
+    credit_warning: str | None = None
     items: list[OrderItemResponse] = Field(default_factory=list)
     submitted_at: datetime | None
     created_at: datetime
@@ -203,6 +207,7 @@ class AdminOrderCreate(BaseModel):
     preferred_delivery_time: str | None = Field(default=None, max_length=64)
     comment: str | None = Field(default=None, max_length=1000)
     auto_confirm: bool = True
+    credit_approved: bool = False
     items: list[OrderItemInput] = Field(min_length=1, max_length=200)
 
 
@@ -213,6 +218,7 @@ class AdminOrderUpdate(BaseModel):
     preferred_delivery_time: str | None = Field(default=None, max_length=64)
     comment: str | None = Field(default=None, max_length=1000)
     reason: str | None = Field(default=None, max_length=500)
+    route_id: uuid.UUID | None = None
     items: list[OrderItemInput] | None = Field(default=None, min_length=1, max_length=200)
 
 
@@ -252,7 +258,7 @@ class AdminOrderResponse(OrderResponse):
     location_label: str | None = None
     location_address: str | None = None
     is_post_cutoff_modified: bool = False
-    requires_credit_approval: bool = False
+    route_id: uuid.UUID | None = None
     cancellation_reason: str | None = None
     confirmed_at: datetime | None = None
 

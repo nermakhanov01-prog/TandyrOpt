@@ -589,7 +589,7 @@ async def test_neg_13_block_order_credit_limit_rejected_422():
                 "items": [{"product_id": str(p_id), "qty": "5"}],
             },
         )
-        assert r_ord.status_code == 422, r_ord.text
+        assert r_ord.status_code == 409, r_ord.text
         assert r_ord.json()["code"] == "CREDIT_LIMIT_EXCEEDED"
 
 

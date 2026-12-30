@@ -6,10 +6,12 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.types import PositiveQty
+
 
 class ReturnItemCreate(BaseModel):
     delivery_item_id: uuid.UUID
-    returned_qty: Decimal = Field(gt=0)
+    returned_qty: PositiveQty
     condition: str = Field(default="STALE")
 
 
@@ -17,7 +19,8 @@ class ReturnCreateRequest(BaseModel):
     delivery_id: uuid.UUID
     return_type: str = Field(default="PRIOR_DELIVERY")
     reason: str = Field(min_length=2, max_length=1000)
-    items: list[ReturnItemCreate] = Field(min_length=1)
+    items: list[ReturnItemCreate] = Field(min_length=1, max_length=200)
+    requires_financial_credit: bool = True
 
 
 class ReturnRejectRequest(BaseModel):
@@ -47,6 +50,7 @@ class ReturnResponse(BaseModel):
     reason: str
     rejection_reason: str | None
     total_credit_amount: Decimal
+    requires_financial_credit: bool = True
     approved_at: datetime | None
     created_at: datetime
     items: list[ReturnItemResponse] = []

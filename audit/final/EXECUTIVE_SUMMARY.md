@@ -1,34 +1,39 @@
 # TandyrOpt v1.0 — Executive Audit Summary
 
-**Project:** TandyrOpt v1.0 (Multi-tenant Wholesale Bakery Management Mini-SaaS)  
-**Pilot Tenant:** HAN-NAN Bakery (`han-nan`, `Asia/Almaty`, `KZT`, RU/KK)  
-**Audit Date:** 2026-12-28  
-**Final Verdict:** **PASS — PRODUCTION PILOT READY**  
+**Pilot tenant:** HAN-NAN Bakery (`han-nan`, `Asia/Almaty`, `KZT`, RU/KK)  
+**Audit date:** 2026-12-28  
+**Code state:** uncommitted remediation on top of `a9da623`  
+**Verdict:** **PARTIAL — ready for a supervised pilot**
 
----
+The previous version of this audit reported the project as production pilot ready. A later review found that claim was wrong: several financial rules were violated, the business cycle could not be completed in the UI, and the E2E and load tests were far narrower than specified. This revision replaces that audit after remediation.
 
-## Key Verified Metrics (Evidence-Backed)
+## Measured results
 
-| Verification Gate | Target | Actual Measured Result | Evidence Artifact |
-|---|---|---|---|
-| **Backend Test Suite** | 100% pass | **45 / 45 passed (0 failed, 0 skipped)** | `evidence/pytest_coverage.txt` |
-| **Mandatory Negative / Adversarial Scenarios** | 14 / 14 pass | **14 / 14 passed** | `evidence/pytest_coverage.txt` |
-| **Financial Modules Coverage** | >= 95% | **`finance/service.py` 99%**, **`finance/ar_service.py` 98%**, **`returns/service.py` 100%**, **`reports/service.py` 96%**, **`pricing/service.py` 95%** | `evidence/pytest_coverage.txt` |
-| **Overall Backend Coverage** | >= 80% | **91% (5,038 / 5,508 statements)** | `evidence/pytest_coverage.txt` |
-| **Static Lint (`ruff check`)** | 0 errors | **All checks passed (0 errors)** | Stage 12/13 runs |
-| **Schema Drift (`alembic check`)** | 0 drift | **`No new upgrade operations detected.`** | `evidence/migrations_and_backup.txt` |
-| **Migration Reversibility** | Full roundtrip | **`downgrade base` -> `upgrade head` (0001..0008) clean** | `evidence/migrations_and_backup.txt` |
-| **PG Backup & Restore Proof** | Verified roundtrip | **182,181 B dump -> restored 45 tables + `trg_prevent_financial_ledger_mutation` + `han-nan`** | `evidence/migrations_and_backup.txt` |
-| **Concurrent Load Test (50 Buyers)** | 0 errors, 0 dupes | **200 buyer requests + 20 admin reads, 0.0% error rate, 0 duplicate orders, 0 ledger mismatches** | `evidence/load_test_results.json` |
-| **Playwright E2E (320/768/1440px)** | All flows pass | **12 / 12 checks PASS, 0 page errors, 0 overflow, 8 screenshots** | `evidence/playwright_e2e.json` |
-| **Frontend Build (`next build`)** | 0 TS/build errors | **24 / 24 routes compiled cleanly (16/16 admin sections enabled)** | Stage 10 build |
+| Gate | Result | Evidence |
+|---|---|---|
+| Backend tests | 60 / 60 passed | `evidence/pytest_coverage.txt` |
+| Mandatory negative scenarios | 14 / 14 passed | `evidence/pytest_coverage.txt` |
+| Financial module coverage (target >= 95%) | 96–99% | `FINANCIAL_INTEGRITY_REPORT.md` |
+| Overall backend coverage | 94% | `evidence/pytest_coverage.txt` |
+| Ruff | clean | `evidence/ruff.txt` |
+| Frontend typecheck, lint, tests | clean, 15 / 15 passed | `evidence/frontend_tests.txt` |
+| Playwright business cycle | 22 / 22 steps, 95 viewport checks | `evidence/playwright_e2e.json` |
+| Load test | 973 requests, 0 errors, 100 / 100 orders delivered and paid | `evidence/load_test_results.json` |
+| Migrations and backup/restore | no drift, roundtrip and restore verified | `evidence/migrations_and_backup.txt` |
 
-## Critical Invariants Proven Live
-1. **Strict Multi-Tenant Isolation:** Application-level tenant scoping AND PostgreSQL composite foreign keys (`(tenant_id, id)`) reject cross-tenant writes at the database layer.
-2. **Immutable Financial Ledger:** PostgreSQL `BEFORE UPDATE OR DELETE` trigger (`trg_prevent_financial_ledger_mutation`) blocks raw SQL mutations (`financial_ledger is append-only; UPDATE and DELETE are forbidden`). All balances are computed strictly from `SUM(amount_signed)`; no mutable `customers.balance` column exists.
-3. **3-Stage Cash Custody:** Driver cash collections reduce customer debt immediately via `CONFIRMED` payment, hold physical cash as `WITH_DRIVER`, and `CashHandover` settles custody without ever writing duplicate rows to `financial_ledger`.
-4. **Pricing & Return Integrity:** Strict pricing precedence (`CUSTOMER_PRICE > GROUP_PRICE_LIST > BASE_PRICE`), anti-stacking discounts, stale quote rejection (`409 STALE_PRICE_QUOTE`), return price lock to historical `delivery_item.unit_price_snapshot`, row-locked over-return protection, and non-restocking `PRIOR_DELIVERY` returns.
+## Open findings
 
-## Minor Non-Blocking Observations
-- **INFO-01:** On `/login`, browser logged one 404 for `/favicon.ico` (no visual or functional impact; adding a static `frontend/public/favicon.ico` is a clean polish item).
-- **INFO-02:** Under 50-buyer simultaneous burst against a single-worker dev Uvicorn process inside 512 MB RAM, order submission p95 latency was 2.52s due to `pool_size=10` queuing; production deployments behind multi-worker Uvicorn / PgBouncer will scale linearly.
+- **SEC-01 (MEDIUM)** Rate limiting depends on a correctly configured reverse proxy. Client IP is taken from X-Forwarded-For when the peer is in TRUSTED_PROXIES. Next.js forwards a client-supplied header unchanged, so production must sit behind a reverse proxy that appends the real client address. The limiter is in-process memory, so each of the 2 workers keeps its own counters.
+- **SEC-02 (LOW)** npm audit reports advisories in bundled PostCSS and Zod 3. PostCSS bundled with Next.js 15.5.31 is used at build time on project-owned CSS. Zod 3 is used only in the browser login form. Fixes require major upgrades (Next 16, Zod 4).
+- **PERF-01 (MEDIUM)** AR aging reads the full ledger history of indebted customers. With 41,600 ledger entries and 8 concurrent dashboard/aging requests, p95 was about 2.0 s.
+- **OPS-01 (LOW)** Several lists are capped without UI pagination. Payments and ledger show the latest 200, returns 500, production plans 60, dispatches 100, and order exports 500 rows. Unsettled cash collections are always included.
+- **OPS-02 (LOW)** Downgrading migration 0009 is refused once new statuses are in use. Rows with the new statuses cannot be represented in revision 0008, so the downgrade aborts atomically.
+- **UI-01 (LOW)** Some server messages and export headers remain in one language. Backend error details, report export headers and the audit log action codes are not localized. Explicit payment allocation is available through the API only; the UI offers FIFO and per-order payment.
+- **PROC-01 (INFO)** Self-audit of uncommitted changes. This audit was produced by the same agent that implemented the remediation. The remediation is in the working tree on top of commit a9da623 and has not been committed.
+
+## Before going live
+
+1. Review and commit the remediation.
+2. Put the stack behind a TLS reverse proxy that sets `X-Forwarded-For`.
+3. Create the real tenant with `make bootstrap-tenant` instead of the demo seed.
+4. Run one supervised working day with HAN-NAN staff.

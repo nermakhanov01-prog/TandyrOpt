@@ -6,6 +6,8 @@ from decimal import Decimal
 from enum import StrEnum
 
 from sqlalchemy import (
+    Boolean,
+    text,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -38,6 +40,10 @@ class ReturnCondition(StrEnum):
     DAMAGED = "DAMAGED"
     WRONG_ITEM = "WRONG_ITEM"
     UNSOLD = "UNSOLD"
+    REFUSED = "REFUSED"
+    DEFECT = "DEFECT"
+    EXPIRED = "EXPIRED"
+    UNSOLD_AGREED = "UNSOLD_AGREED"
 
 
 class ReturnRecord(Base):
@@ -90,6 +96,9 @@ class ReturnRecord(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     total_credit_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    requires_financial_credit: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -135,7 +144,7 @@ class ReturnItem(Base):
         CheckConstraint("unit_price_snapshot >= 0", name="return_items_non_neg_price"),
         CheckConstraint("line_credit_amount >= 0", name="return_items_non_neg_credit"),
         CheckConstraint(
-            "condition IN ('STALE', 'DAMAGED', 'WRONG_ITEM', 'UNSOLD')",
+            "condition IN ('STALE', 'DAMAGED', 'WRONG_ITEM', 'UNSOLD', 'REFUSED', 'DEFECT', 'EXPIRED', 'UNSOLD_AGREED')",
             name="return_items_valid_condition",
         ),
     )

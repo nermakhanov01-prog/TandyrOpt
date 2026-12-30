@@ -11,6 +11,8 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
+import app.core.models_registry  # noqa: F401
+from app.core.config import get_settings
 from app.core.database import close_db, get_session_factory
 from app.core.security import hash_password
 from app.domains.auth.models import Role, TenantMembership, User
@@ -24,6 +26,7 @@ from app.domains.customers.models import (
     ReturnCreditPolicy,
 )
 from app.domains.customers.schemas import normalize_phone
+from app.domains.dispatch.models import Driver, Route, RouteStop, Vehicle
 from app.domains.pricing.models import CustomerPrice, DiscountPriority, PriceList, PriceListItem
 from app.domains.products.models import Product, ProductCategory, ProductUnit, ReserveType
 from app.domains.tenants.models import Tenant, TenantSettings
@@ -152,7 +155,38 @@ DEMO_PRODUCTS = [
 ]
 
 
+async def _seed_logistics(db, tenant_id) -> None:
+    user = (await db.execute(select(User).where(User.email == "driver@han-nan.kz"))).scalar_one()
+    driver = (
+        await db.execute(select(Driver).where(Driver.tenant_id == tenant_id, Driver.user_id == user.id))
+    ).scalar_one_or_none()
+    if driver is None:
+        vehicle = Vehicle(tenant_id=tenant_id, plate_number="101HNN02", model="Hyundai Porter", capacity_kg=Decimal("1000"))
+        db.add(vehicle)
+        await db.flush()
+        driver = Driver(tenant_id=tenant_id, user_id=user.id, full_name=user.full_name, phone="+77010000101",
+                        vehicle_id=vehicle.id)
+        db.add(driver)
+        await db.flush()
+    route = (await db.execute(select(Route).where(Route.tenant_id == tenant_id, Route.code == "R1"))).scalar_one_or_none()
+    if route is None:
+        route = Route(tenant_id=tenant_id, code="R1", name="Центр", default_driver_id=driver.id,
+                      default_vehicle_id=driver.vehicle_id)
+        db.add(route)
+        await db.flush()
+        locations = (
+            await db.execute(
+                select(CustomerLocation).where(CustomerLocation.tenant_id == tenant_id).order_by(CustomerLocation.address)
+            )
+        ).scalars().all()
+        for idx, loc in enumerate(locations, start=1):
+            db.add(RouteStop(tenant_id=tenant_id, route_id=route.id, customer_location_id=loc.id, stop_order=idx))
+            loc.route_id = loc.route_id or route.id
+
+
 async def run_seed() -> None:
+    if get_settings().environment not in ("development", "test"):
+        raise SystemExit("Demo seed is disabled outside development.")
     session_factory = get_session_factory()
     async with session_factory() as db:
         tenant = (
@@ -535,6 +569,8 @@ async def run_seed() -> None:
                     )
                 )
 
+        await db.flush()
+        await _seed_logistics(db, tenant.id)
         await db.commit()
     await close_db()
     print("Seeded HAN-NAN pilot tenant, 6 staff roles, 6 categories, 6 products, 3 groups, 3 customers, and 2 price lists.")

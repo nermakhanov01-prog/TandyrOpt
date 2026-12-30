@@ -20,6 +20,7 @@ from app.domains.dispatch.schemas import (
     DispatchResponse,
     DriverCreate,
     DriverResponse,
+    DriverUpdate,
     RouteCreate,
     RouteResponse,
     VehicleCreate,
@@ -34,10 +35,12 @@ from app.domains.dispatch.service import (
     create_vehicle,
     export_load_sheet_pdf,
     get_driver_for_user,
+    list_deliveries,
     list_dispatches,
     list_drivers,
     list_routes,
     list_vehicles,
+    update_driver,
 )
 
 admin_router = APIRouter(prefix="/v1/admin", tags=["admin-dispatch"])
@@ -66,7 +69,7 @@ async def create_vehicle_ep(
 @admin_router.get("/drivers", response_model=list[DriverResponse])
 async def list_drivers_ep(
     principal: RequestPrincipal = Depends(
-        require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR)
+        require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR, Role.ACCOUNTANT)
     ),
     db: AsyncSession = Depends(get_db),
 ) -> list[DriverResponse]:
@@ -85,7 +88,7 @@ async def create_driver_ep(
 @admin_router.get("/routes", response_model=list[RouteResponse])
 async def list_routes_ep(
     principal: RequestPrincipal = Depends(
-        require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR)
+        require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR, Role.ACCOUNTANT)
     ),
     db: AsyncSession = Depends(get_db),
 ) -> list[RouteResponse]:
@@ -177,7 +180,7 @@ async def driver_list_dispatches_ep(
 @driver_router.post("/deliveries", response_model=DeliveryResponse, status_code=status.HTTP_201_CREATED)
 async def driver_confirm_delivery_ep(
     payload: DeliveryConfirmRequest,
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=128),
     principal: RequestPrincipal = Depends(
         require_roles(Role.DRIVER, Role.OWNER, Role.ADMIN)
     ),
@@ -196,3 +199,41 @@ async def driver_confirm_delivery_ep(
         idempotency_key=idempotency_key,
         enforced_driver_id=enforced_driver_id,
     )
+
+
+@admin_router.patch("/drivers/{driver_id}", response_model=DriverResponse)
+async def update_driver_ep(
+    driver_id: uuid.UUID,
+    payload: DriverUpdate,
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> DriverResponse:
+    return DriverResponse.model_validate(await update_driver(db, principal.tenant_id, driver_id, payload))
+
+
+@admin_router.get("/deliveries", response_model=list[DeliveryResponse])
+async def list_deliveries_ep(
+    customer_id: uuid.UUID | None = Query(default=None),
+    delivery_date: date | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.OPERATOR, Role.ACCOUNTANT)),
+    db: AsyncSession = Depends(get_db),
+) -> list[DeliveryResponse]:
+    return await list_deliveries(
+        db, tenant_id=principal.tenant_id, customer_id=customer_id, delivery_date=delivery_date, limit=limit
+    )
+
+
+@driver_router.get("/deliveries/{delivery_id}", response_model=DeliveryResponse)
+async def get_delivery_ep(
+    delivery_id: uuid.UUID,
+    principal: RequestPrincipal = Depends(require_roles(Role.DRIVER, Role.OWNER, Role.ADMIN, Role.OPERATOR)),
+    db: AsyncSession = Depends(get_db),
+) -> DeliveryResponse:
+    driver_id = None
+    if principal.role == Role.DRIVER:
+        driver_id = (await get_driver_for_user(db, tenant_id=principal.tenant_id, user_id=principal.actor_id)).id
+    rows = await list_deliveries(db, tenant_id=principal.tenant_id, delivery_id=delivery_id, driver_id=driver_id)
+    if not rows:
+        raise AppError("NOT_FOUND", status_code=404, detail="Delivery not found")
+    return rows[0]

@@ -1,0 +1,2 @@
+docker compose exec -T tandyr-backend ruff check --no-cache app tests
+All checks passed!

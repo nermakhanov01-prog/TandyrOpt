@@ -52,6 +52,8 @@ class AuditLogResponse(BaseModel):
     entity_type: str
     entity_id: uuid.UUID | None
     reason: str | None
+    before_state: dict | None = None
+    after_state: dict | None = None
     created_at: datetime
 
 
@@ -66,76 +68,134 @@ async def owner_dashboard_ep(
     return await get_owner_dashboard(db, tenant_id=principal.tenant_id, target_date=target_date)
 
 
+REPORT_ROLES = (Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)
+
+
+def report_filters(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    customer_id: uuid.UUID | None = Query(default=None),
+    route_id: uuid.UUID | None = Query(default=None),
+    driver_id: uuid.UUID | None = Query(default=None),
+    product_id: uuid.UUID | None = Query(default=None),
+) -> dict:
+    return {"date_from": date_from, "date_to": date_to, "customer_id": customer_id,
+            "route_id": route_id, "driver_id": driver_id, "product_id": product_id}
+
+
 @router.get("/reports")
-async def list_reports_catalog_ep(
-    principal: RequestPrincipal = Depends(
-        require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT, Role.OPERATOR)
-    ),
-) -> list[str]:
+async def list_reports_catalog_ep(principal: RequestPrincipal = Depends(require_roles(*REPORT_ROLES))) -> list[str]:
     return list(REPORT_CODES)
 
 
 @router.get("/reports/{report_code}")
 async def run_report_ep(
     report_code: str,
-    date_from: date | None = Query(default=None),
-    date_to: date | None = Query(default=None),
-    customer_id: uuid.UUID | None = Query(default=None),
-    principal: RequestPrincipal = Depends(
-        require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT, Role.OPERATOR)
-    ),
+    filters: dict = Depends(report_filters),
+    principal: RequestPrincipal = Depends(require_roles(*REPORT_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    return await run_report(
-        db,
-        tenant_id=principal.tenant_id,
-        report_code=report_code,
-        date_from=date_from,
-        date_to=date_to,
-        customer_id=customer_id,
-    )
+    return await run_report(db, tenant_id=principal.tenant_id, report_code=report_code, **filters)
+
+
+_EXPORTS = {
+    "xlsx": (export_report_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "csv": (export_report_csv, "text/csv; charset=utf-8"),
+    "pdf": (export_report_pdf, "application/pdf"),
+}
 
 
 @router.get("/reports/{report_code}/export/{fmt}")
 async def export_report_ep(
     report_code: str,
     fmt: str,
-    date_from: date | None = Query(default=None),
-    date_to: date | None = Query(default=None),
-    customer_id: uuid.UUID | None = Query(default=None),
-    principal: RequestPrincipal = Depends(
-        require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT, Role.OPERATOR)
-    ),
+    filters: dict = Depends(report_filters),
+    principal: RequestPrincipal = Depends(require_roles(*REPORT_ROLES)),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    report = await run_report(
-        db,
-        tenant_id=principal.tenant_id,
-        report_code=report_code,
-        date_from=date_from,
-        date_to=date_to,
-        customer_id=customer_id,
-    )
     fmt_low = fmt.lower()
-    if fmt_low == "xlsx":
-        return Response(
-            content=export_report_xlsx(report),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{report_code}.xlsx"'},
+    if fmt_low not in _EXPORTS:
+        raise AppError("UNSUPPORTED_FORMAT", status_code=422, detail="Use xlsx, pdf, or csv")
+    report = await run_report(db, tenant_id=principal.tenant_id, report_code=report_code, **filters)
+    exporter, media = _EXPORTS[fmt_low]
+    return Response(
+        content=exporter(report),
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{report_code}.{fmt_low}"'},
+    )
+
+
+def _check_assignable(principal: RequestPrincipal, role: Role | str) -> None:
+    role = Role(role)
+    if role == Role.CUSTOMER:
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="Invalid staff role")
+    if principal.role != Role.OWNER and role in (Role.OWNER, Role.ADMIN, Role.ACCOUNTANT):
+        raise AppError("FORBIDDEN", status_code=403, detail="Only the owner can manage this role")
+
+
+class StaffUpdateRequest(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    role: Role | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=128)
+
+
+@router.patch("/staff/{user_id}", response_model=StaffMemberResponse)
+async def update_staff_ep(
+    user_id: uuid.UUID,
+    payload: StaffUpdateRequest,
+    principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN)),
+    db: AsyncSession = Depends(get_db),
+) -> StaffMemberResponse:
+    row = (
+        await db.execute(
+            select(TenantMembership, User)
+            .join(User, User.id == TenantMembership.user_id)
+            .where(TenantMembership.tenant_id == principal.tenant_id, TenantMembership.user_id == user_id)
+            .with_for_update()
         )
-    if fmt_low == "csv":
-        return Response(
-            content=export_report_csv(report),
-            media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{report_code}.csv"'},
-        )
-    if fmt_low == "pdf":
-        return Response(
-            content=export_report_pdf(report),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{report_code}.pdf"'},
-        )
-    raise AppError("UNSUPPORTED_FORMAT", status_code=422, detail="Use xlsx, pdf, or csv")
+    ).first()
+    if row is None:
+        raise AppError("NOT_FOUND", status_code=404, detail="Staff member not found")
+    tm, user = row
+    _check_assignable(principal, tm.role)
+    if payload.role is not None:
+        _check_assignable(principal, payload.role)
+    if user_id == principal.actor_id and (
+        (payload.role is not None and payload.role.value != tm.role) or payload.is_active is False
+    ):
+        raise AppError("VALIDATION_ERROR", status_code=422, detail="You cannot demote or deactivate yourself")
+    if payload.password is not None or payload.full_name is not None:
+        other = (
+            await db.execute(
+                select(TenantMembership.id).where(
+                    TenantMembership.user_id == user_id, TenantMembership.tenant_id != principal.tenant_id
+                )
+            )
+        ).first()
+        if other is not None and user_id != principal.actor_id:
+            raise AppError("FORBIDDEN", status_code=403, detail="User belongs to several tenants")
+    before = {"role": tm.role, "is_active": tm.is_active}
+    revoke = False
+    if payload.full_name is not None:
+        user.full_name = payload.full_name.strip()
+    if payload.role is not None and payload.role.value != tm.role:
+        tm.role, revoke = payload.role.value, True
+    if payload.is_active is not None and payload.is_active != tm.is_active:
+        tm.is_active, revoke = payload.is_active, True
+    if payload.password is not None:
+        user.password_hash, revoke = hash_password(payload.password), True
+    if revoke:
+        user.session_version += 1
+    await record_audit_event(
+        db, tenant_id=principal.tenant_id, actor_user_id=principal.actor_id, actor_type="STAFF",
+        actor_role=principal.role.value, action="STAFF_UPDATED", entity_type="user", entity_id=user.id,
+        before_state=before,
+        after_state={"role": tm.role, "is_active": tm.is_active, "password_reset": payload.password is not None},
+    )
+    await db.commit()
+    return StaffMemberResponse(user_id=user.id, email=user.email, full_name=user.full_name, role=tm.role,
+                               is_active=user.is_active and tm.is_active)
 
 
 @router.get("/staff", response_model=list[StaffMemberResponse])
@@ -169,6 +229,7 @@ async def create_staff_ep(
     principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN)),
     db: AsyncSession = Depends(get_db),
 ) -> StaffMemberResponse:
+    _check_assignable(principal, payload.role)
     existing = (
         await db.execute(select(User).where(User.email == payload.email.lower()))
     ).scalar_one_or_none()
@@ -214,15 +275,16 @@ async def create_staff_ep(
 @router.get("/audit", response_model=list[AuditLogResponse])
 async def list_audit_ep(
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    action: str | None = Query(default=None, max_length=100),
+    entity_type: str | None = Query(default=None, max_length=64),
     principal: RequestPrincipal = Depends(require_roles(Role.OWNER, Role.ADMIN, Role.ACCOUNTANT)),
     db: AsyncSession = Depends(get_db),
 ) -> list[AuditLogResponse]:
-    rows = (
-        await db.execute(
-            select(AuditLog)
-            .where(AuditLog.tenant_id == principal.tenant_id)
-            .order_by(AuditLog.created_at.desc())
-            .limit(limit)
-        )
-    ).scalars().all()
+    stmt = select(AuditLog).where(AuditLog.tenant_id == principal.tenant_id)
+    if action:
+        stmt = stmt.where(AuditLog.action.ilike(f"%{action}%"))
+    if entity_type:
+        stmt = stmt.where(AuditLog.entity_type == entity_type)
+    rows = (await db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit).offset(offset))).scalars().all()
     return [AuditLogResponse.model_validate(r) for r in rows]

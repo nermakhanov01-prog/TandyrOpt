@@ -6,6 +6,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.types import MAX_QTY, NonNegativeQty, PositiveQty
+
 
 class ShiftCreate(BaseModel):
     code: str = Field(min_length=2, max_length=32)
@@ -32,27 +34,27 @@ class GeneratePlanRequest(BaseModel):
 
 class BatchCreateRequest(BaseModel):
     product_id: uuid.UUID
-    produced_qty: Decimal = Field(gt=0)
-    defect_qty: Decimal = Field(default=Decimal("0"), ge=0)
+    produced_qty: PositiveQty
+    defect_qty: NonNegativeQty = Decimal("0")
     defect_reason: str | None = Field(default=None, max_length=500)
 
 
 class ShortageAllocationLine(BaseModel):
     order_id: uuid.UUID
     order_item_id: uuid.UUID
-    allocated_qty: Decimal = Field(ge=0)
+    allocated_qty: NonNegativeQty
 
 
 class ShortageAllocationRequest(BaseModel):
     product_id: uuid.UUID
     reason: str = Field(min_length=2, max_length=500)
-    allocations: list[ShortageAllocationLine] = Field(min_length=1)
+    allocations: list[ShortageAllocationLine] = Field(min_length=1, max_length=1000)
 
 
 class InventoryAdjustmentRequest(BaseModel):
     product_id: uuid.UUID
     delivery_date: date
-    qty_delta: Decimal
+    qty_delta: Decimal = Field(ge=-MAX_QTY, le=MAX_QTY, decimal_places=3)
     movement_type: str = Field(default="MANUAL_ADJUSTMENT")
     reason: str = Field(min_length=2, max_length=500)
 
@@ -98,6 +100,7 @@ class ProductionPlanResponse(BaseModel):
     diff_summary_json: dict | None
     notes: str | None
     linked_order_count: int
+    linked_order_ids: list[uuid.UUID] = []
     completed_at: datetime | None
     created_at: datetime
     items: list[ProductionPlanItemResponse]

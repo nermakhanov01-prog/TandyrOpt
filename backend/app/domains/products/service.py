@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.types import reject_nulls
 from app.domains.audit.service import record_audit_event
 from app.domains.products.models import Product, ProductCategory, ProductUnit, ReserveType
 from app.domains.products.schemas import (
@@ -92,7 +93,7 @@ async def update_category(
     if category is None:
         raise AppError("CATEGORY_NOT_FOUND", status_code=404)
 
-    updates = payload.model_dump(exclude_unset=True)
+    updates = reject_nulls(ProductCategory, payload.model_dump(exclude_unset=True))
     before = {k: getattr(category, k) for k in updates}
     for key, value in updates.items():
         setattr(category, key, value.strip() if isinstance(value, str) else value)
@@ -235,7 +236,7 @@ async def update_product(
     request_id: str | None = None,
 ) -> Product:
     product = await get_product(db, tenant_id=tenant_id, product_id=product_id)
-    updates = payload.model_dump(exclude_unset=True)
+    updates = reject_nulls(Product, payload.model_dump(exclude_unset=True))
 
     if "category_id" in updates and updates["category_id"] is not None:
         cat = (

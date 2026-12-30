@@ -6,7 +6,7 @@ import { LocaleSwitcher } from "@/components/layout/LocaleSwitcher";
 import { useLocale } from "@/lib/i18n";
 
 export default function HomePage() {
-  const { t } = useLocale();
+  const { t, l } = useLocale();
 
   return (
     <main className="min-h-screen bg-cream-100 text-espresso-900">
@@ -34,8 +34,7 @@ export default function HomePage() {
             {t("brand.name")} — {t("brand.tagline")}
           </h1>
           <p className="mt-3 max-w-2xl text-base text-espresso-700">
-            Единая система приема оптовых заказов, ночного производственного планирования,
-            логистики водителей и неизменяемого финансового регистра взаиморасчетов (KZT).
+            {l("Единая система приёма оптовых заказов, ночного производственного планирования, логистики водителей и финансового учёта взаиморасчётов.", "Көтерме тапсырыстарды қабылдау, түнгі өндірісті жоспарлау, жүргізушілер логистикасы және өзара есеп айырысудың бірыңғай жүйесі.")}
           </p>
 
           <div className="mt-8 grid gap-4 sm:grid-cols-3">
@@ -47,35 +46,34 @@ export default function HomePage() {
               <div className="mt-4">
                 <div className="font-bold text-espresso-950">{t("auth.title")}</div>
                 <div className="mt-1 text-xs text-espresso-700">
-                  Владелец, администратор, оператор, бухгалтер
+                  {l("Владелец, администратор, оператор, бухгалтер, пекарь, водитель", "Иесі, әкімші, оператор, бухгалтер, наубайшы, жүргізуші")}
                 </div>
               </div>
             </Link>
 
             <Link
-              href="/admin/products"
+              href="/admin"
               className="group flex flex-col justify-between rounded-2xl border border-cream-300 bg-white p-5 transition hover:border-amberbrand-500 hover:shadow-md"
             >
               <ClipboardList className="h-7 w-7 text-amberbrand-600" />
               <div className="mt-4">
-                <div className="font-bold text-espresso-950">{t("products.title")}</div>
+                <div className="font-bold text-espresso-950">{t("nav.dashboard")}</div>
                 <div className="mt-1 text-xs text-espresso-700">
-                  Stage 1 · Каталог товаров RU / KK, шт / уп / кг
+                  {l("Заказы, производство и финансы", "Тапсырыстар, өндіріс және қаржы")}
                 </div>
               </div>
             </Link>
 
-            <div className="flex flex-col justify-between rounded-2xl border border-dashed border-cream-300 bg-cream-100/70 p-5 opacity-80">
-              <Truck className="h-7 w-7 text-espresso-700" />
+            <Link
+              href="/driver"
+              className="group flex flex-col justify-between rounded-2xl border border-cream-300 bg-white p-5 transition hover:border-amberbrand-500 hover:shadow-md"
+            >
+              <Truck className="h-7 w-7 text-amberbrand-600" />
               <div className="mt-4">
-                <div className="font-bold text-espresso-900">
-                  Персональные ссылки · Пекарь · Водитель
-                </div>
-                <div className="mt-1 text-xs text-espresso-700">
-                  Активируются на Stages 2–6 по плану реализации
-                </div>
+                <div className="font-bold text-espresso-950">{l("Кабинет водителя", "Жүргізуші кабинеті")}</div>
+                <div className="mt-1 text-xs text-espresso-700">{l("Маршрутный лист и доставки", "Бағыт парағы және жеткізулер")}</div>
               </div>
-            </div>
+            </Link>
           </div>
         </div>
       </section>
